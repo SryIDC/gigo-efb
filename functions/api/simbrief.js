@@ -2,6 +2,10 @@ export async function onRequestGet(context) {
   const url = new URL(context.request.url);
   const username = (url.searchParams.get("username") || "").trim();
   const userId = (url.searchParams.get("userid") || "").trim();
+  const staticId = (url.searchParams.get("static_id") || "").trim();
+  if (staticId && !/^[a-zA-Z0-9_]{1,80}$/.test(staticId)) {
+    return Response.json({ error: "Invalid SimBrief Static ID format." }, { status: 400 });
+  }
   if ((username && userId) || (!username && !userId)) {
     return Response.json({ error: "Provide either username or userid, not both." }, { status: 400 });
   }
@@ -15,6 +19,7 @@ export async function onRequestGet(context) {
   endpoint.searchParams.set(username ? "username" : "userid", username || userId);
   endpoint.searchParams.set("client", "FLIGHTDECK-EFB");
   endpoint.searchParams.set("json", "v2");
+  if (staticId) endpoint.searchParams.set("static_id", staticId);
   try {
     const response = await fetch(endpoint.toString(), {
       headers: { "Accept": "application/json", "User-Agent": "FLIGHTDECK-EFB/1.0" }
