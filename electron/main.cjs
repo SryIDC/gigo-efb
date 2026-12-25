@@ -2,6 +2,7 @@ const { app, BrowserWindow, shell, dialog, ipcMain } = require("electron");
 const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
 let latestBuildVersion = null;
+function broadcastBuildInfo() { for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion }); }
 ipcMain.handle("flightdeck:build-info", () => ({ version: app.getVersion(), latest: latestBuildVersion }));
 
 function createWindow() {
@@ -36,6 +37,7 @@ function setupAutoUpdates() {
   autoUpdater.autoDownload = false;
   autoUpdater.on("update-available", async info => {
     latestBuildVersion = info.version;
+    broadcastBuildInfo();
     const choice = await dialog.showMessageBox({ type: "info", buttons: ["Download update", "Later"], defaultId: 0, cancelId: 1, title: "FLIGHTDECK EFB update available", message: "Version " + info.version + " is available. Download and install it now?" });
     if (choice.response === 0) autoUpdater.downloadUpdate();
   });
@@ -44,7 +46,7 @@ function setupAutoUpdates() {
     const choice = await dialog.showMessageBox({ type: "info", buttons: ["Restart and install", "Later"], defaultId: 0, cancelId: 1, title: "FLIGHTDECK EFB update ready", message: "Version " + info.version + " downloaded. Restart to install?" });
     if (choice.response === 0) autoUpdater.quitAndInstall();
   });
-  autoUpdater.on("update-not-available", info => { latestBuildVersion = info.version; });
+  autoUpdater.on("update-not-available", info => { latestBuildVersion = info.version; broadcastBuildInfo(); });
   autoUpdater.on("error", err => console.warn("FLIGHTDECK updater:", err.message));
   autoUpdater.checkForUpdates();
 }
