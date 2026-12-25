@@ -7,5 +7,6 @@ contextBridge.exposeInMainWorld("flightdeckBuildInfo", {
   installUpdate: () => ipcRenderer.invoke("flightdeck:update-install"),
   getSimPath: () => ipcRenderer.invoke("flightdeck:sim-path-get"),
   setSimPath: () => ipcRenderer.invoke("flightdeck:sim-path-set"),
-  launchSim: () => ipcRenderer.invoke("flightdeck:sim-launch")
+  launchSim: () => ipcRenderer.invoke("flightdeck:sim-launch"),
+  onOAuthCallback: callback => ipcRenderer.on("flightdeck:oauth-callback", (_event, url) => callback(url))
 });
