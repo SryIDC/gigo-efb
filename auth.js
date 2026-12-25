@@ -7,14 +7,40 @@ const $ = id => document.getElementById(id);
 let mode = "login";
 function message(text,error=false){const el=$("message");el.textContent=text;el.classList.toggle("error",error);el.style.display="block"}
 function setMode(next){mode=next;$("heading").textContent=mode==="signup"?"Create your account":"Welcome back";$("desc").textContent=mode==="signup"?"Register to create your FLIGHTDECK pilot profile.":"Sign in to access your FLIGHTDECK profile and sync.";$("nameField").hidden=mode!=="signup";$("fullName").required=mode==="signup";$("password").autocomplete=mode==="signup"?"new-password":"current-password";$("submitBtn").textContent=mode==="signup"?"Create account":"Sign in";$("switchText").textContent=mode==="signup"?"Already registered?":"New to FLIGHTDECK?";$("switchBtn").textContent=mode==="signup"?"Sign in":"Create account";$("forgotBtn").style.display=mode==="signup"?"none":"block";$("message").style.display="none"}
-function ready(){if(!supabase){message("Authentication isn't configured yet. Add your Supabase project URL and public anon/publishable key to auth-config.js, then enable Google and Discord providers in Supabase.",true);return false}return true}
-async function oauth(provider){if(!ready())return;const {error}=await supabase.auth.signInWithOAuth({provider,options:{redirectTo:location.origin+location.pathname}});if(error)message(error.message,true)}
+function ready(){if(!supabase){message("Authentication isn't configured. Check auth-config.js.",true);return false}return true}
+function oauthRedirect(){return window.flightdeckBuildInfo ? "flightdeck://auth/callback" : location.origin+location.pathname}
+async function oauth(provider){if(!ready())return;const {error}=await supabase.auth.signInWithOAuth({provider,options:{redirectTo:oauthRedirect()}});if(error)message(error.message,true)}
+async function handleOAuthCallback(rawUrl){
+  if(!ready())return;
+  try {
+    const callback=new URL(rawUrl);
+    const errorDescription=callback.searchParams.get("error_description")||callback.searchParams.get("error");
+    if(errorDescription){message(decodeURIComponent(errorDescription.replace(/\+/g," ")),true);return}
+    const code=callback.searchParams.get("code");
+    if(code){
+      const {data,error}=await supabase.auth.exchangeCodeForSession(code);
+      if(error)throw error;
+      if(data.session)showAccount(data.user);
+      else message("OAuth returned successfully, but no session was created.",true);
+      return;
+    }
+    const hash=new URLSearchParams(callback.hash.replace(/^#/,""));
+    const accessToken=hash.get("access_token"),refreshToken=hash.get("refresh_token");
+    if(accessToken&&refreshToken){
+      const {data,error}=await supabase.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
+      if(error)throw error;
+      if(data.session)showAccount(data.user);
+      return;
+    }
+    message("OAuth callback received without an authorization code or session tokens.",true);
+  }catch(error){message(error.message||"Unable to finish OAuth sign-in.",true)}
+}
+if(window.flightdeckBuildInfo?.onOAuthCallback)window.flightdeckBuildInfo.onOAuthCallback(handleOAuthCallback);
 $("googleBtn").addEventListener("click",()=>oauth("google"));$("discordBtn").addEventListener("click",()=>oauth("discord"));
 $("switchBtn").addEventListener("click",()=>setMode(mode==="login"?"signup":"login"));
 $("authForm").addEventListener("submit",async e=>{e.preventDefault();if(!ready())return;const email=$("email").value.trim(),password=$("password").value;const btn=$("submitBtn");btn.disabled=true;try{let result;if(mode==="signup"){result=await supabase.auth.signUp({email,password,options:{data:{display_name:$("fullName").value.trim()}}});if(!result.error&&!result.data.session)message("Account created. Check your email to confirm your address, then sign in.");}else result=await supabase.auth.signInWithPassword({email,password});if(result.error)message(result.error.message,true);else if(mode==="login"&&result.data.session)showAccount(result.data.user)}catch(err){message(err.message||"Sign-in failed.",true)}finally{btn.disabled=false}});
-$("forgotBtn").addEventListener("click",async()=>{if(!ready())return;const email=$("email").value.trim();if(!email){message("Enter your email address first.",true);return}const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:location.origin+location.pathname});message(error?error.message:"If an account exists for that email, a password-reset link has been sent.",!!error)});
-function showAccount(user){
-  sessionStorage.setItem("flightdeck.auth.gate","1");$("authCard").style.display="none";$("accountCard").style.display="block";$("userName").textContent=user.user_metadata?.display_name||user.user_metadata?.full_name||user.email?.split("@")[0]||"Pilot";$("userEmail").textContent=user.email||"Email not shared by provider";$("userProvider").textContent="Signed in · "+(user.app_metadata?.provider||"email");$("avatar").src=user.user_metadata?.avatar_url||user.user_metadata?.picture||"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%23274a56'/%3E%3Ctext x='32' y='42' font-size='30' text-anchor='middle' fill='%2370d4e4'%3E✈%3C/text%3E%3C/svg%3E"}
+$("forgotBtn").addEventListener("click",async()=>{if(!ready())return;const email=$("email").value.trim();if(!email){message("Enter your email address first.",true);return}const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:oauthRedirect()});message(error?error.message:"If an account exists for that email, a password-reset link has been sent.",!!error)});
+function showAccount(user){sessionStorage.setItem("flightdeck.auth.gate","1");$("authCard").style.display="none";$("accountCard").style.display="block";$("userName").textContent=user.user_metadata?.display_name||user.user_metadata?.full_name||user.email?.split("@")[0]||"Pilot";$("userEmail").textContent=user.email||"Email not shared by provider";$("userProvider").textContent="Signed in · "+(user.app_metadata?.provider||"email");$("avatar").src=user.user_metadata?.avatar_url||user.user_metadata?.picture||"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%23274a56'/%3E%3Ctext x='32' y='42' font-size='30' text-anchor='middle' fill='%2370d4e4'%3E✈%3C/text%3E%3C/svg%3E"}
 $("signOutBtn").addEventListener("click",async()=>{if(supabase)await supabase.auth.signOut();$("accountCard").style.display="none";$("authCard").style.display="block";setMode("login")});
 $("continueBtn").addEventListener("click",()=>location.href="index.html");
 if(supabase){const {data:{session}}=await supabase.auth.getSession();if(session)showAccount(session.user);supabase.auth.onAuthStateChange((_event,session)=>{if(session)showAccount(session.user)})}else message("Demo UI ready — connect Supabase to enable real accounts and OAuth.",true);
