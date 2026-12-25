@@ -4,6 +4,13 @@ const path = require("node:path");
 let latestBuildVersion = null;
 function broadcastBuildInfo() { for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion }); }
 ipcMain.handle("flightdeck:build-info", () => ({ version: app.getVersion(), latest: latestBuildVersion }));
+ipcMain.handle("flightdeck:update-check", async () => {
+  if (!app.isPackaged) return { message: "Auto-updates are available in the installed packaged app." };
+  try { const result = await autoUpdater.checkForUpdates(); return { message: result ? "Update check complete" : "Checking for updates…" }; }
+  catch (error) { return { message: "Update check failed: " + error.message }; }
+});
+ipcMain.handle("flightdeck:update-download", () => app.isPackaged ? autoUpdater.downloadUpdate() : { message: "Not packaged" });
+ipcMain.handle("flightdeck:update-install", () => { if (app.isPackaged) autoUpdater.quitAndInstall(); });
 
 function createWindow() {
   const win = new BrowserWindow({
