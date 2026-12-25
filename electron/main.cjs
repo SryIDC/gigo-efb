@@ -1,4 +1,5 @@
-const { app, BrowserWindow, shell } = require("electron");
+const { app, BrowserWindow, shell, dialog } = require("electron");
+const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
 
 function createWindow() {
@@ -27,8 +28,24 @@ function createWindow() {
   });
 }
 
+function setupAutoUpdates() {
+  if (!app.isPackaged) return;
+  autoUpdater.autoDownload = false;
+  autoUpdater.on("update-available", async info => {
+    const choice = await dialog.showMessageBox({ type: "info", buttons: ["Download update", "Later"], defaultId: 0, cancelId: 1, title: "FLIGHTDECK EFB update available", message: "Version " + info.version + " is available. Download and install it now?" });
+    if (choice.response === 0) autoUpdater.downloadUpdate();
+  });
+  autoUpdater.on("update-downloaded", async info => {
+    const choice = await dialog.showMessageBox({ type: "info", buttons: ["Restart and install", "Later"], defaultId: 0, cancelId: 1, title: "FLIGHTDECK EFB update ready", message: "Version " + info.version + " downloaded. Restart to install?" });
+    if (choice.response === 0) autoUpdater.quitAndInstall();
+  });
+  autoUpdater.on("error", err => console.warn("FLIGHTDECK updater:", err.message));
+  autoUpdater.checkForUpdates();
+}
+
 app.whenReady().then(() => {
   createWindow();
+  setupAutoUpdates();
   app.on("activate", () => {
     if (BrowserWindow.getAllWindows().length === 0) createWindow();
   });
