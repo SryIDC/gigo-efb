@@ -1,7 +1,11 @@
 name = "gigo-efb"
+main = "worker.js"
 compatibility_date = "2026-12-25"
 
-# Serve the repository's static browser app from a Worker with static assets.
-# Deploy from the repository root with: npx wrangler deploy
 [assets]
 directory = "."
+binding = "ASSETS"
+
+[[kv_namespaces]]
+binding = "VATSIM_EVENTS"
+id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
