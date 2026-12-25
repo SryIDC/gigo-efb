@@ -39,7 +39,7 @@ export default {
     }
     if (url.pathname === "/api/vatsim/events") {
       if (request.method !== "GET") return new Response("Method Not Allowed", { status: 405 });
-      if (!env.VATSIM_EVENTS) return Response.json({ error: "VATSIM event storage is not configured yet." }, { status: 503 }, JSON_HEADERS);
+      if (!env.VATSIM_EVENTS) return Response.json({ error: "VATSIM event storage is not configured yet." }, { status: 503, headers: JSON_HEADERS });
       const events = await env.VATSIM_EVENTS.get("recent-events", "json") || [];
       return Response.json({ events }, { headers: JSON_HEADERS });
     }
