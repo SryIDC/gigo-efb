@@ -29,6 +29,7 @@ function handleOAuthUrl(rawUrl) {
     });
   } else {
     mainWindow.webContents.send("flightdeck:oauth-callback", rawUrl);
+    pendingOAuthUrl = null;
   }
 }
 
