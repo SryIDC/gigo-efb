@@ -1,8 +1,7 @@
 name = "gigo-efb"
 compatibility_date = "2026-12-25"
 
-# Deploy the repository's complete browser app as Worker static assets.
-# Run: npx wrangler deploy
+# Serve the repository's static browser app from a Worker with static assets.
+# Deploy from the repository root with: npx wrangler deploy
 [assets]
 directory = "."
-binding = "ASSETS"
