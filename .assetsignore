@@ -1,0 +1,17 @@
+.git
+.github
+.gitignore
+.assetsignore
+node_modules
+dist
+electron
+scripts
+test
+docs
+lib
+functions
+worker.js
+wrangler.toml
+package.json
+package-lock.json
+*.md

@@ -1,0 +1,10 @@
+{"fetch":{"status":"Success"},"params":{"units":"kgs","time_generated":"1798220000"},
+"general":{"icao_airline":"AIC","flight_number":"672","initial_altitude":"35000","costindex":"30","route_distance":"564","route":"DOGAP W13S BEKAL"},
+"origin":{"icao_code":"VABB","name":"Mumbai","plan_rwy":"27","pos_lat":"19.0887","pos_long":"72.8679"},
+"destination":{"icao_code":"VOMM","name":"Chennai","plan_rwy":"07","pos_lat":"12.9900","pos_long":"80.1693"},
+"alternate":{"icao_code":"VOBL","name":"Bengaluru"},
+"aircraft":{"icaocode":"A20N","reg":"VT-TEST"},"atc":{"callsign":"AIC672"},
+"fuel":{"taxi":"200","enroute_burn":"3400","contingency":"170","alternate_burn":"900","reserve":"1100","extra":"0","plan_ramp":"5770","plan_takeoff":"5570","plan_landing":"2170"},
+"weights":{"pax_count":"150","payload":"15000","est_zfw":"58000","est_tow":"63570","est_ldw":"60170"},
+"times":{"sched_out":"1798227000","sched_in":"1798233900","est_time_enroute":"5040","est_block":"6900"},
+"navlog":{"fix":[{"ident":"DOGAP","via_airway":"DCT","altitude_feet":"18000","distance":"60","time_total":"900","fuel_plan_onboard":"4700","pos_lat":"17.9","pos_long":"73.9"},{"ident":"BEKAL","via_airway":"W13S","altitude_feet":"35000","distance":"250","time_total":"3000","fuel_plan_onboard":"3500","pos_lat":"15.2","pos_long":"76.8"}]}}

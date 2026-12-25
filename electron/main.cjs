@@ -24,9 +24,6 @@ function handleOAuthUrl(rawUrl) {
   }
   if (!mainWindow.webContents.getURL().includes("auth.html")) {
     mainWindow.loadFile(path.join(__dirname, "..", "auth.html"));
-    mainWindow.webContents.once("did-finish-load", () => {
-      if (pendingOAuthUrl) mainWindow.webContents.send("flightdeck:oauth-callback", pendingOAuthUrl);
-    });
   } else {
     mainWindow.webContents.send("flightdeck:oauth-callback", rawUrl);
     pendingOAuthUrl = null;
@@ -61,16 +58,26 @@ ipcMain.handle("flightdeck:sim-path-set", async () => {
   const result = await dialog.showOpenDialog({ title: "Locate Microsoft Flight Simulator 2024", properties: ["openFile"], filters: [{ name: "Applications", extensions: ["exe"] }] });
   if (result.canceled || !result.filePaths[0]) return { cancelled: true };
   const selected = result.filePaths[0];
-  if (!/FlightSimulator\.exe$/i.test(path.basename(selected))) return { error: "Select the MSFS 2024 FlightSimulator.exe file." };
+  if (!/^FlightSimulator(2024)?\.exe$/i.test(path.basename(selected))) return { error: "Select FlightSimulator2024.exe." };
   fs.writeFileSync(simPathFile, JSON.stringify({ path: selected }), "utf8");
   return { path: selected };
 });
 ipcMain.handle("flightdeck:sim-launch", () => {
   const exe = readSimPath();
-  if (!exe) return { error: "Connect the MSFS 2024 executable path in Settings first." };
-  try { spawn(exe, [], { detached: true, stdio: "ignore" }).unref(); return { ok: true }; }
-  catch (error) { return { error: error.message }; }
+  if (!exe) return { error: "Connect the MSFS 2024 executable on the Launchpad first." };
+  return new Promise(resolve => {
+    try {
+      const child = spawn(exe, [], { detached: true, stdio: "ignore" });
+      child.once("error", error => resolve({ error: error.message }));
+      child.once("spawn", () => { child.unref(); resolve({ ok: true }); });
+    } catch (error) { resolve({ error: error.message }); }
+  });
 });
+// The desktop app has no /api server, so these requests run in the main process.
+const upstream = () => import("../lib/upstream.mjs");
+ipcMain.handle("flightdeck:simbrief", async (_event, params) => (await upstream()).simbrief(params || {}));
+ipcMain.handle("flightdeck:weather", async (_event, params) => (await upstream()).weather(params || {}));
+
 function broadcastBuildInfo() {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion });
 }
@@ -96,6 +103,12 @@ function createWindow(openAuth = false) {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("https://") || url.startsWith("http://")) shell.openExternal(url);
     return { action: "deny" };
+  });
+  // Only local app pages may load in the window, which holds the preload bridge.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (url.startsWith("file://")) return;
+    event.preventDefault();
+    if (url.startsWith("https://")) shell.openExternal(url);
   });
   mainWindow.webContents.on("did-finish-load", () => {
     if (pendingOAuthUrl && mainWindow && !mainWindow.isDestroyed()) {

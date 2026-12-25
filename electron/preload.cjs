@@ -5,6 +5,8 @@ contextBridge.exposeInMainWorld("flightdeckBuildInfo", {
   checkForUpdates: () => ipcRenderer.invoke("flightdeck:update-check"),
   downloadUpdate: () => ipcRenderer.invoke("flightdeck:update-download"),
   installUpdate: () => ipcRenderer.invoke("flightdeck:update-install"),
+  simbrief: params => ipcRenderer.invoke("flightdeck:simbrief", params),
+  weather: params => ipcRenderer.invoke("flightdeck:weather", params),
   getSimPath: () => ipcRenderer.invoke("flightdeck:sim-path-get"),
   setSimPath: () => ipcRenderer.invoke("flightdeck:sim-path-set"),
   launchSim: () => ipcRenderer.invoke("flightdeck:sim-launch"),

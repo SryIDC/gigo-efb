@@ -1,26 +1,14 @@
 const fs = require("node:fs");
-const path = require("node:path");
-const required = ["index.html", "modules.html", "auth.html", "auth.js", "auth-config.js", "electron/main.cjs", "electron/preload.cjs"];
-const missing = required.filter(file => !fs.existsSync(path.join(process.cwd(), file)));
-if (missing.length) {
-  console.error("Missing required app files:", missing.join(", "));
-  process.exit(1);
-}
-const htmlFiles = ["index.html", "modules.html", "auth.html"];
-for (const file of htmlFiles) {
-  const source = fs.readFileSync(file, "utf8");
-  if (!source.toLowerCase().includes("<!doctype html")) throw new Error(file + " is missing a doctype");
-  if (!source.includes("</html>")) throw new Error(file + " is missing closing html tag");
-}
-for (const file of ["electron/main.cjs", "electron/preload.cjs"]) {
-  const source = fs.readFileSync(file, "utf8");
-  // Parse without executing Electron imports.
-  new (require("node:vm").Script)(source, { filename: file });
-}
-const config = fs.readFileSync("auth-config.js", "utf8");
-if (!config.includes("YOUR_PROJECT_ID") || !config.includes("YOUR_SUPABASE")) {
-  console.log("Supabase config appears customized; never commit service-role credentials.");
-} else {
-  console.log("Supabase credentials are placeholders; OAuth/login need project setup.");
+const vm = require("node:vm");
+const { execFileSync } = require("node:child_process");
+
+const required = ["index.html", "app.css", "js/app.js", "js/metar.js", "js/ofp.js", "lib/upstream.mjs", "auth.html", "auth.js", "auth-config.js", "account-settings.html", "account-settings.js", "electron/main.cjs", "electron/preload.cjs"];
+const missing = required.filter(file => !fs.existsSync(file));
+if (missing.length) throw new Error("Missing required app files: " + missing.join(", "));
+
+// Parse every script without running it, so a syntax error fails the build.
+for (const file of ["electron/main.cjs", "electron/preload.cjs"]) new vm.Script(fs.readFileSync(file, "utf8"), { filename: file });
+for (const file of ["js/app.js", "js/metar.js", "js/ofp.js", "lib/upstream.mjs", "worker.js", "auth.js", "account-settings.js", "auth-config.js"]) {
+  execFileSync(process.execPath, ["--input-type=module", "--check"], { input: fs.readFileSync(file), stdio: ["pipe", "inherit", "inherit"] });
 }
 console.log("Project sanity checks passed.");
