@@ -27,7 +27,7 @@
       "target": [
         "nsis",
         "portable"
-      ],
+      ]
     },
     "nsis": {
       "oneClick": false,
