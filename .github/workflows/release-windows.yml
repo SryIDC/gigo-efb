@@ -1,0 +1,29 @@
+name: Build and publish FLIGHTDECK auto-updates
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'index.html'
+      - 'package.json'
+      - 'electron/**'
+      - '.github/workflows/build-windows.yml'
+      - '.github/workflows/release-windows.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm install
+      - name: Build and publish installer + update metadata to GitHub Releases
+        run: npx electron-builder --win nsis --publish always -c.extraMetadata.version=0.2.${{ github.run_number }}
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
