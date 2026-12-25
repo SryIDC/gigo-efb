@@ -1,12 +1,17 @@
-name: Build FLIGHTDECK Windows App
+name: FLIGHTDECK Windows CI build
 
 on:
   push:
     branches: [main]
     paths:
       - 'index.html'
+      - 'modules.html'
+      - 'auth.html'
+      - 'auth.js'
+      - 'auth-config.js'
       - 'package.json'
       - 'electron/**'
+      - 'scripts/**'
       - '.github/workflows/build-windows.yml'
   workflow_dispatch:
 
@@ -17,7 +22,7 @@ jobs:
   build:
     runs-on: windows-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
       - name: Setup Node.js
         uses: actions/setup-node@v4
@@ -25,9 +30,11 @@ jobs:
           node-version: 22
       - name: Install dependencies
         run: npm install
-      - name: Build Windows installer and portable executable
-        run: npm run dist
-      - name: Upload installers
+      - name: Run project checks
+        run: npm run check
+      - name: Build installer and portable app
+        run: npx electron-builder --win nsis portable --publish never
+      - name: Upload Windows packages
         uses: actions/upload-artifact@v4
         with:
           name: FLIGHTDECK-EFB-Windows
