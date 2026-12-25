@@ -7,7 +7,6 @@ on:
       - 'index.html'
       - 'package.json'
       - 'electron/**'
-      - '.github/workflows/build-windows.yml'
       - '.github/workflows/release-windows.yml'
   workflow_dispatch:
 
@@ -23,7 +22,13 @@ jobs:
         with:
           node-version: 22
       - run: npm install
-      - name: Build and publish installer + update metadata to GitHub Releases
-        run: npx electron-builder --win nsis --publish always -c.extraMetadata.version=0.2.${{ github.run_number }}
+      - name: Set unique release version
+        shell: pwsh
+        run: |
+          $version = "0.2.$env:GITHUB_RUN_NUMBER"
+          npm version $version --no-git-tag-version
+          "RELEASE_VERSION=$version" | Out-File -FilePath $env:GITHUB_ENV -Append
+      - name: Build and publish Windows installer with update metadata
+        run: npx electron-builder --win nsis --publish always
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
