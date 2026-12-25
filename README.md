@@ -17,7 +17,7 @@ Open `index.html` in a modern browser. No build tooling is required for this fou
 ## Planned modules
 - SimBrief OFP import and flight-plan parsing
 - Navigraph Charts / SimLink chart and simulator position integration
-- MSFS 2024 local bridge for aircraft, position, and simulator state
+- Electron SimConnect bridge for live own-aircraft position, altitude, heading, speed, vertical speed, callsign, and ground/air state (requires MSFS running)\n- Navigraph Simlink app launch and local process status; licensed live chart tracking remains in Navigraph Charts
 - GSX workflow/status integration where supported
 - Aircraft-specific checklists and phase-aware flows
 - Performance calculations with aircraft-specific data and validation
@@ -51,3 +51,4 @@ The foundation intentionally uses vanilla HTML/CSS/JS, no frontend framework, no
 - Added a Sim Launchpad panel and dedicated launchpad view for MSFS 2024, vPilot/VATSIM, SimBrief, Navigraph Charts, GSX, and Fenix.
 - Browser links open supported web services. Direct launching of installed Windows applications requires a trusted desktop companion/launcher bridge; a normal browser cannot safely execute local EXE files.
 - Improved compact/mobile navigation, checklist progress visualization, accessible focus states, and lightweight styling without external libraries.
+\n## SimConnect and Navigraph Simlink\n\nFLIGHTDECK uses the community `node-simconnect` client from the Electron main process to request user-aircraft telemetry from MSFS 2020/2024. In the desktop app, open **Tools & System → Integrations / Bridge**, start MSFS, and select **Connect to MSFS**. The connection is local; no simulator telemetry is sent to FLIGHTDECK servers.\n\nThe Simlink controls detect/launch the independently installed Navigraph Simlink Windows app and link out to Navigraph Charts. Simlink itself must be installed and signed in on the simulator PC with a qualifying Navigraph subscription. The EFB does not embed licensed charts or assert that Simlink is connected to Charts solely because the process is running. A direct publisher using Navigraph's Simlink Source SDK would require that SDK's native runtime and developer integration; this repository's current Simlink feature is app launch/status and Charts handoff.\n
