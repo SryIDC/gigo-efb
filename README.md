@@ -38,3 +38,10 @@ This is a flight-simulation companion prototype only. It is not certified for re
 5. Weather, performance, aircraft checklists
 6. GSX and VATSIM/vPilot workflows
 7. Desktop packaging, tests, and release pipeline
+
+## Local settings and performance
+The UI includes a Settings page with accent theme, compact layout, reduced motion, UTC/local clock preference, local checklist autosave, JSON export/import, and reset controls.
+
+Preferences and checklist state use browser `localStorage` on the current device/profile. They are not encrypted, synced to GitHub, or shared across browsers. Do not store API keys, passwords, or sensitive tokens there.
+
+The foundation intentionally uses vanilla HTML/CSS/JS, no frontend framework, no remote assets, and no polling except a low-frequency 30-second clock refresh. Future live feeds should be event-driven, throttled, and isolated from UI rendering to keep CPU/memory use low.
