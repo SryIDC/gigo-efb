@@ -45,6 +45,46 @@ export default {
         return Response.json({ error: "Could not reach SimBrief. Check internet access and retry." }, { status: 502 });
       }
     }
+    if (url.pathname === "/api/vatsim/oauth/start") {
+      if (!env.VATSIM_CONNECT_CLIENT_ID) return Response.json({ error: "VATSIM Connect OAuth client ID is not configured." }, { status: 503 });
+      const state = crypto.randomUUID();
+      const redirectUri = new URL("/api/vatsim/oauth/callback", url.origin).toString();
+      const authorize = new URL("https://auth.vatsim.net/oauth/authorize");
+      authorize.searchParams.set("response_type", "code");
+      authorize.searchParams.set("client_id", env.VATSIM_CONNECT_CLIENT_ID);
+      authorize.searchParams.set("redirect_uri", redirectUri);
+      authorize.searchParams.set("scope", "full_name vatsim_details");
+      authorize.searchParams.set("state", state);
+      authorize.searchParams.set("prompt", "login");
+      return new Response(null, { status: 302, headers: { "Location": authorize.toString(), "Set-Cookie": `vatsim_oauth_state=${state}; HttpOnly; Secure; SameSite=Lax; Path=/api/vatsim/oauth; Max-Age=600`, "Cache-Control": "no-store" } });
+    }
+    if (url.pathname === "/api/vatsim/oauth/callback") {
+      const stateCookie = (request.headers.get("Cookie") || "").split(";").map(v => v.trim()).find(v => v.startsWith("vatsim_oauth_state="))?.split("=")[1];
+      const code = url.searchParams.get("code"), state = url.searchParams.get("state");
+      if (!code || !state || state !== stateCookie) return new Response("VATSIM login failed: invalid OAuth state or missing code. Close this tab and try again.", { status: 400, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+      if (!env.VATSIM_CONNECT_CLIENT_ID || !env.VATSIM_CONNECT_CLIENT_SECRET) return new Response("VATSIM Connect OAuth client ID/secret are not configured in Cloudflare Worker secrets.", { status: 503 });
+      const redirectUri = new URL("/api/vatsim/oauth/callback", url.origin).toString();
+      const tokenResponse = await fetch("https://auth.vatsim.net/oauth/token", { method: "POST", headers: { "Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json" }, body: new URLSearchParams({ grant_type: "authorization_code", client_id: env.VATSIM_CONNECT_CLIENT_ID, client_secret: env.VATSIM_CONNECT_CLIENT_SECRET, redirect_uri: redirectUri, code }) });
+      const token = await tokenResponse.json();
+      if (!tokenResponse.ok || !token.access_token) return new Response("VATSIM token exchange failed: " + (token.error_description || token.error || "OAuth error"), { status: 502, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+      const userResponse = await fetch("https://auth.vatsim.net/api/user", { headers: { "Authorization": "Bearer " + token.access_token, "Accept": "application/json" } });
+      const user = await userResponse.json();
+      if (!userResponse.ok || !user?.data?.cid) return new Response("VATSIM account verification failed.", { status: 502, headers: { "Content-Type": "text/plain; charset=utf-8", "Cache-Control": "no-store" } });
+      const sessionId = crypto.randomUUID();
+      await env.VATSIM_EVENTS.put("oauth_session:" + sessionId, JSON.stringify({ cid: user.data.cid, name: user.data.personal?.name_full || "VATSIM Member", rating: user.data.vatsim?.pilotrating?.short || "", accessToken: token.access_token }), { expirationTtl: Math.min(Number(token.expires_in) || 3600, 86400) });
+      return new Response('<!doctype html><meta charset="utf-8"><title>VATSIM connected</title><body style="font:16px system-ui;background:#10151d;color:#edf3f8;padding:40px"><h2>VATSIM account connected</h2><p>Authentication succeeded. Return to FLIGHTDECK Radar.</p><script>location.replace("/radar.html?auth=success")</script></body>', { status: 200, headers: { "Content-Type": "text/html; charset=utf-8", "Set-Cookie": `flightdeck_vatsim_session=${sessionId}; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=${Math.min(Number(token.expires_in) || 3600, 86400)}`, "Cache-Control": "no-store" } });
+    }
+    if (url.pathname === "/api/vatsim/oauth/me") {
+      const sessionId = (request.headers.get("Cookie") || "").split(";").map(v => v.trim()).find(v => v.startsWith("flightdeck_vatsim_session="))?.split("=")[1];
+      if (!sessionId || !env.VATSIM_EVENTS) return Response.json({ connected: false }, { headers: { "Cache-Control": "no-store" } });
+      const session = await env.VATSIM_EVENTS.get("oauth_session:" + sessionId, "json");
+      return Response.json(session ? { connected: true, cid: session.cid, name: session.name, rating: session.rating } : { connected: false }, { headers: { "Cache-Control": "no-store" } });
+    }
+    if (url.pathname === "/api/vatsim/oauth/logout") {
+      const sessionId = (request.headers.get("Cookie") || "").split(";").map(v => v.trim()).find(v => v.startsWith("flightdeck_vatsim_session="))?.split("=")[1];
+      if (sessionId && env.VATSIM_EVENTS) await env.VATSIM_EVENTS.delete("oauth_session:" + sessionId);
+      return new Response(null, { status: 204, headers: { "Set-Cookie": "flightdeck_vatsim_session=; HttpOnly; Secure; SameSite=Lax; Path=/; Max-Age=0", "Cache-Control": "no-store" } });
+    }
     if (url.pathname === "/api/vatsim/webhook") {
       if (request.method !== "POST") return new Response("Method Not Allowed", { status: 405 });
       const configuredKey = env.VATSIM_WEBHOOK_KEY;
