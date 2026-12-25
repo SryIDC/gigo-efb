@@ -28,7 +28,8 @@
       "electron/**/*",
       "package.json",
       "account-settings.html",
-      "account-settings.js"
+      "account-settings.js",
+      "radar.html"
     ],
     "win": {
       "target": [
