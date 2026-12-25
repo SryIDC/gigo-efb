@@ -83,6 +83,100 @@ ipcMain.handle("flightdeck:update-check", async () => {
 ipcMain.handle("flightdeck:update-download", () => app.isPackaged ? autoUpdater.downloadUpdate() : { message: "Not packaged" });
 ipcMain.handle("flightdeck:update-install", () => { if (app.isPackaged) autoUpdater.quitAndInstall(); });
 
+
+// MSFS SimConnect telemetry bridge (MSFS 2020/2024 compatible protocol).
+let simConnectHandle = null;
+let simConnectStatus = { connected: false, state: "disconnected", message: "MSFS not connected", data: null };
+let simConnectOpen = null;
+function publishSimConnectStatus() {
+  for (const win of BrowserWindow.getAllWindows()) {
+    if (!win.isDestroyed()) win.webContents.send("flightdeck:simconnect-status", simConnectStatus);
+  }
+}
+function disconnectSimConnect(message = "Disconnected") {
+  try { simConnectHandle?.close?.(); } catch {}
+  simConnectHandle = null;
+  simConnectOpen = null;
+  simConnectStatus = { connected: false, state: "disconnected", message, data: simConnectStatus.data };
+  publishSimConnectStatus();
+}
+ipcMain.handle("flightdeck:simconnect-status", () => simConnectStatus);
+ipcMain.handle("flightdeck:simconnect-connect", async () => {
+  if (simConnectHandle && simConnectStatus.connected) return simConnectStatus;
+  simConnectStatus = { connected: false, state: "connecting", message: "Connecting to Microsoft Flight Simulator…", data: simConnectStatus.data };
+  publishSimConnectStatus();
+  try {
+    const { open, Protocol, SimConnectDataType, SimConnectConstants, SimConnectPeriod } = await import("node-simconnect");
+    const proto = Protocol.SunRise ?? Protocol.KittyHawk ?? Protocol.FSX_SP2;
+    const session = await open("FLIGHTDECK EFB", proto);
+    simConnectOpen = session;
+    simConnectHandle = session.handle;
+    const h = session.handle;
+    const def = 6100, req = 6101;
+    const fields = [
+      ["PLANE LATITUDE", "degrees", SimConnectDataType.FLOAT64],
+      ["PLANE LONGITUDE", "degrees", SimConnectDataType.FLOAT64],
+      ["PLANE ALTITUDE", "feet", SimConnectDataType.FLOAT64],
+      ["PLANE HEADING DEGREES TRUE", "degrees", SimConnectDataType.FLOAT64],
+      ["GROUND VELOCITY", "knots", SimConnectDataType.FLOAT64],
+      ["AIRSPEED INDICATED", "knots", SimConnectDataType.FLOAT64],
+      ["VERTICAL SPEED", "feet per minute", SimConnectDataType.FLOAT64],
+      ["SIM ON GROUND", "bool", SimConnectDataType.INT32],
+      ["ATC ID", "", SimConnectDataType.STRING32]
+    ];
+    fields.forEach(([name, units, type], i) => h.addToDataDefinition(def, name, units, type, 0, i));
+    h.requestDataOnSimObject(req, def, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND, 0, 0, 0, 0);
+    h.on("simObjectData", packet => {
+      if (packet.requestID !== req) return;
+      try {
+        const b = packet.data;
+        const data = {
+          latitude: b.readFloat64(), longitude: b.readFloat64(), altitudeFt: b.readFloat64(),
+          headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), indicatedAirspeedKt: b.readFloat64(),
+          verticalSpeedFpm: b.readFloat64(), onGround: !!b.readInt32(), callsign: b.readString(32).replace(/\\0/g, "").trim(),
+          updatedAt: new Date().toISOString()
+        };
+        simConnectStatus = { connected: true, state: "connected", message: "Connected to MSFS SimConnect", data };
+        publishSimConnectStatus();
+      } catch (e) { console.error("SimConnect telemetry parse error", e); }
+    });
+    h.on("quit", () => disconnectSimConnect("MSFS closed the SimConnect session"));
+    h.on("close", () => disconnectSimConnect("SimConnect connection closed"));
+    h.on("exception", e => { simConnectStatus.message = "SimConnect exception: " + (e?.message || "unknown"); publishSimConnectStatus(); });
+    simConnectStatus = { connected: true, state: "connected", message: "SimConnect session opened; waiting for telemetry", data: simConnectStatus.data };
+    publishSimConnectStatus();
+    return simConnectStatus;
+  } catch (error) {
+    simConnectStatus = { connected: false, state: "error", message: error.message || "Unable to connect. Start MSFS 2024 and try again.", data: simConnectStatus.data };
+    publishSimConnectStatus();
+    return simConnectStatus;
+  }
+});
+ipcMain.handle("flightdeck:simconnect-disconnect", () => { disconnectSimConnect("Disconnected by user"); return simConnectStatus; });
+
+// Navigraph Simlink is an independently installed subscription app. FLIGHTDECK can
+// start it and report whether its Windows process is running; Charts owns its live map.
+const simlinkCandidates = [
+  path.join(process.env.ProgramFiles || "C:\\Program Files", "Navigraph", "Simlink", "Simlink.exe"),
+  path.join(process.env.LOCALAPPDATA || "", "Programs", "Navigraph Simlink", "Simlink.exe"),
+  path.join(process.env.LOCALAPPDATA || "", "Navigraph", "Simlink", "Simlink.exe")
+];
+ipcMain.handle("flightdeck:simlink-status", async () => {
+  try {
+    const { stdout } = await new Promise((resolve, reject) => {
+      const child = spawn("powershell.exe", ["-NoProfile", "-Command", "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'Simlink' } | Select-Object -ExpandProperty ProcessName"], { windowsHide: true });
+      let stdout = ""; child.stdout.on("data", d => stdout += d); child.on("error", reject); child.on("close", code => resolve({ stdout, code }));
+    });
+    return { running: !!stdout.trim(), process: stdout.trim(), executable: simlinkCandidates.find(fs.existsSync) || null };
+  } catch { return { running: false, process: "", executable: simlinkCandidates.find(fs.existsSync) || null }; }
+});
+ipcMain.handle("flightdeck:simlink-launch", async () => {
+  const exe = simlinkCandidates.find(fs.existsSync);
+  if (!exe) return { ok: false, error: "Navigraph Simlink was not found. Install it from Navigraph and sign in with your Unlimited subscription." };
+  try { spawn(exe, [], { detached: true, stdio: "ignore" }).unref(); return { ok: true, executable: exe }; }
+  catch (error) { return { ok: false, error: error.message }; }
+});
+
 function createWindow(openAuth = false) {
   mainWindow = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620,
