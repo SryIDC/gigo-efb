@@ -45,3 +45,9 @@ The UI includes a Settings page with accent theme, compact layout, reduced motio
 Preferences and checklist state use browser `localStorage` on the current device/profile. They are not encrypted, synced to GitHub, or shared across browsers. Do not store API keys, passwords, or sensitive tokens there.
 
 The foundation intentionally uses vanilla HTML/CSS/JS, no frontend framework, no remote assets, and no polling except a low-frequency 30-second clock refresh. Future live feeds should be event-driven, throttled, and isolated from UI rendering to keep CPU/memory use low.
+
+## UI refresh (0.2)
+- Reworked into a centered, max-width responsive workspace with consistent spacing, typography, cards, and clearer information hierarchy.
+- Added a Sim Launchpad panel and dedicated launchpad view for MSFS 2024, vPilot/VATSIM, SimBrief, Navigraph Charts, GSX, and Fenix.
+- Browser links open supported web services. Direct launching of installed Windows applications requires a trusted desktop companion/launcher bridge; a normal browser cannot safely execute local EXE files.
+- Improved compact/mobile navigation, checklist progress visualization, accessible focus states, and lightweight styling without external libraries.
