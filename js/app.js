@@ -951,7 +951,7 @@ renderIntelligence();renderTaxi();
 
 // ---------- Optional Discord event updates ----------
 // Webhook URL is user-provided, stored locally, and never sent to our own server.
-function validDiscordWebhook(value) { try { const u=new URL(value); return u.protocol==="https:"&&u.hostname==="discord.com"&&/^\\/api\\/webhooks\\/\\d+\\//.test(u.pathname); } catch { return false; } }
+function validDiscordWebhook(value) { try { const u = new URL(value); const parts = u.pathname.split("/"); return u.protocol === "https:" && u.hostname === "discord.com" && parts[1] === "api" && parts[2] === "webhooks" && /^\d+$/.test(parts[3] || "") && Boolean(parts[4]); } catch { return false; } }
 function saveDiscordSettings() {
   const enabled=$("discordEvents").checked, url=$("discordWebhook").value.trim();
   if(enabled&&!validDiscordWebhook(url)){ $("discordStatus").textContent="Enter a valid Discord webhook URL (discord.com/api/webhooks/…)."; return false; }
