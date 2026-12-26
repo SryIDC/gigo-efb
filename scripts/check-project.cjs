@@ -20,4 +20,22 @@ for (const file of scripts) {
   if (file.endsWith(".cjs")) new vm.Script(source, { filename: file });
   else execFileSync(process.execPath, ["--input-type=module", "--check"], { input: source, stdio: ["pipe", "inherit", "inherit"] });
 }
-console.log("Project sanity checks passed.");
+// Check inline JavaScript embedded in app HTML pages too (these scripts are otherwise missed by file walking).
+for (const htmlFile of ["index.html", "radar.html", "auth.html", "account-settings.html"]) {
+  const html = fs.readFileSync(htmlFile, "utf8");
+  const scriptTag = /<script\\b([^>]*)>([\\s\\S]*?)<\\/script>/gi;
+  let match;
+  let scriptIndex = 0;
+  while ((match = scriptTag.exec(html))) {
+    const attrs = match[1];
+    const source = match[2].trim();
+    if (!source || /\\bsrc\\s*=/i.test(attrs)) continue;
+    const filename = `${htmlFile}:inline-script-${++scriptIndex}`;
+    if (/\\btype\\s*=\\s*["']module["']/i.test(attrs)) {
+      execFileSync(process.execPath, ["--input-type=module", "--check"], { input: source, stdio: ["pipe", "inherit", "inherit"] });
+    } else {
+      new vm.Script(source, { filename });
+    }
+  }
+}
+console.log("Project JavaScript and inline HTML syntax checks passed.");
