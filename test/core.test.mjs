@@ -72,17 +72,20 @@ test("SimBrief request rejects bad input and reports upstream errors", async () 
   assert.equal(r.body.error, "Error: Unknown UserID");
 });
 
-test("weather falls back to VATSIM for the METAR", async () => {
-  const r = await weather({ icao: "vomm" }, url => url.includes("vatsim") ? reply("VOMM 251930Z 04008KT 6000 26/23 Q1012") : reply("", 500));
-  assert.equal(r.body.source, "VATSIM");
+test("weather uses VATSIM JSON METAR response", async () => {
+  let asked;
+  const payload = [{ id: "VOMM", metar: "METAR VOMM 251930Z 04008KT 6000 26/23 Q1012" }];
+  const r = await weather({ icao: "vomm" }, url => { asked = url; return reply(JSON.stringify(payload)); });
+  assert.match(asked, /metar\.vatsim\.net\/VOMM\?format=json/);
+  assert.equal(r.status, 200);
+  assert.equal(r.body.source, "VATSIM METAR API");
   assert.match(r.body.metar, /^VOMM/);
 });
 
-test("weather tells an outage apart from a missing report", async () => {
+test("weather distinguishes API outage from missing report", async () => {
   assert.equal((await weather({ icao: "VOMM" }, () => Promise.reject(new Error("offline")))).status, 502);
-  assert.equal((await weather({ icao: "ZZZZ" }, () => reply(""))).status, 404);
+  assert.equal((await weather({ icao: "ZZZZ" }, () => reply("[]"))).status, 404);
 });
-
 test("radar maths: distance, progress and schedule", async () => {
   const { distanceNm, progress, schedule, registration, frequencies } = await import("../js/radar-data.js");
   const zagreb = [45.743, 16.069], frankfurt = [50.026, 8.543];
