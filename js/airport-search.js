@@ -4,7 +4,16 @@ const airportRows = Object.entries(airports).map(([icao, data]) => ({
   icao, name: data?.[2] || "Airport", region: String(data?.[3] || "").replaceAll("_", " "),
 })).filter(a => /^[A-Z]{4}$/.test(a.icao));
 
-// Keep keystroke filtering scoped to likely airport matches instead of scanning the\n// full 20k+ airport dataset on every input event.\nconst airportIndex = new Map();\nfor (const airport of airportRows) {\n  for (const key of [airport.icao[0], airport.name[0]?.toUpperCase(), airport.region[0]?.toUpperCase()]) {\n    if (!key) continue;\n    if (!airportIndex.has(key)) airportIndex.set(key, new Set());\n    airportIndex.get(key).add(airport);\n  }\n}
+// Keep keystroke filtering scoped to likely airport matches instead of scanning the
+// full 20k+ airport dataset on every input event.
+const airportIndex = new Map();
+for (const airport of airportRows) {
+  for (const key of [airport.icao[0], airport.name[0]?.toUpperCase(), airport.region[0]?.toUpperCase()]) {
+    if (!key) continue;
+    if (!airportIndex.has(key)) airportIndex.set(key, new Set());
+    airportIndex.get(key).add(airport);
+  }
+}
 
 export function initAirportSearch() {
   document.querySelectorAll("input.icao").forEach(input => {
