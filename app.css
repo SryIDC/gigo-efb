@@ -80,3 +80,12 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 .event-routes{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--muted);font-size:12px}
 .event-card .btn{align-self:flex-start;margin-top:auto}
 @media(max-width:520px){.event-banner{height:135px;width:calc(100% + 28px);margin:-14px -14px 4px}.events-grid{grid-template-columns:1fr}}
+
+/* Events directory grid and reminder actions */
+.events-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:18px;align-items:stretch}
+.event-card{height:100%;min-height:390px}
+.event-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto}
+.event-actions .btn{flex:1 1 auto;justify-content:center}
+.event-actions .interested{border-color:color-mix(in srgb,var(--accent) 65%,var(--line));background:color-mix(in srgb,var(--accent) 15%,var(--surface));color:var(--accent)}
+@media(max-width:1100px){.events-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:680px){.events-grid{grid-template-columns:1fr}.event-card{min-height:0}}
