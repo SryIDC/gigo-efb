@@ -12,7 +12,12 @@ Opening `index.html` straight from disk no longer works: browsers block JavaScri
 ## Features
 - SimBrief import by Pilot ID or username: route, fuel, weights, times, navigation log and route plot
 - METAR and TAF for departure, arrival and alternate, with flight category (aviationweather.gov, VATSIM as METAR fallback)
-- Pre-flight readiness, checklists, ATC notes, logbook, GSX remote panel, simulator launch (desktop)
+- Live VATSIM radar (MapLibre with OpenFreeMap tiles) with a flight detail panel
+- Checklists matched to the flight's aircraft (condensed simulator versions, not manufacturer documents)
+- Navigraph Charts and VATSIM Radar in their own windows; MSFS 2024, ChasePlane and vPilot launchers (desktop)
+- Pre-flight readiness, ATC notes, logbook, GSX remote panel
+
+Data: VATSIM data feed, OpenFreeMap / OpenStreetMap, [mwgg/Airports](https://github.com/mwgg/Airports), [OpenFlights](https://openflights.org/data) airlines, Planespotters.net photos.
 
 ## Layout
 - `index.html`, `app.css`, `js/`: the app

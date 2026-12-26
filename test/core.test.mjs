@@ -79,3 +79,33 @@ test("weather tells an outage apart from a missing report", async () => {
   assert.equal((await weather({ icao: "VOMM" }, () => Promise.reject(new Error("offline")))).status, 502);
   assert.equal((await weather({ icao: "ZZZZ" }, () => reply(""))).status, 404);
 });
+
+test("radar maths: distance, progress and schedule", async () => {
+  const { distanceNm, progress, schedule, registration, frequencies } = await import("../js/radar-data.js");
+  const zagreb = [45.743, 16.069], frankfurt = [50.026, 8.543];
+  assert.ok(Math.abs(distanceNm(zagreb, frankfurt) - 399) < 6);
+  const now = new Date("2026-12-25T19:52:00Z");
+  const way = progress({ latitude: 48.5, longitude: 11, groundspeed: 447 }, zagreb, frankfurt, now);
+  assert.ok(way.flown > 200 && way.flown < way.total && way.eta > now);
+  const t = schedule("1855", "0153", now);
+  assert.equal(t.std.toISOString(), "2026-12-25T18:55:00.000Z");
+  assert.equal(t.sta.toISOString(), "2026-12-25T20:48:00.000Z");
+  assert.equal(schedule("2350", "0100", new Date("2026-12-26T00:10:00Z")).std.getUTCDate(), 25);
+  assert.equal(registration("PBN/A1 REG/B5176 SEL/ABCD"), "B5176");
+  const radios = [{ callsign: "CCA837", transceivers: [{ frequency: 122880000 }, { frequency: 124850000 }] }, { callsign: "EDGG_CTR", transceivers: [{ latDeg: 50, lonDeg: 9 }] }];
+  const f = frequencies("CCA837", [49, 10], radios, [{ callsign: "EDGG_CTR", frequency: "124.850", facility: 6, visual_range: 300 }]);
+  assert.deepEqual(f, [{ frequency: "122.880", station: null }, { frequency: "124.850", station: "EDGG_CTR" }]);
+});
+
+test("checklists follow the aircraft type", async () => {
+  const { profiles, profileFor } = await import("../js/checklists.js");
+  for (const [type, key] of [["A20N", "a320"], ["B738", "b737"], ["B38M", "b737"], ["B77W", "b777"], ["B789", "b787"], ["A359", "a350"], ["E190", "ejet"], ["AT76", "turboprop"], ["C172", "ga"], ["ZZZZ", "generic"], ["", "generic"]]) {
+    assert.equal(profileFor(type), key, type);
+  }
+  for (const profile of Object.values(profiles)) {
+    for (const phase of profile.phases) {
+      assert.ok(phase.items.every(i => i.length === 2 && i[0] && i[1]), phase.name);
+      assert.equal(new Set(phase.items.map(i => i[0])).size, phase.items.length, "duplicate item in " + phase.name);
+    }
+  }
+});

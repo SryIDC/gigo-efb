@@ -31,6 +31,7 @@
       "app.css",
       "js/**/*",
       "lib/**/*",
+      "vendor/**/*",
       "electron/**/*",
       "package.json"
     ],

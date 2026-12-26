@@ -8,11 +8,11 @@ const OAUTH_PROTOCOL = "flightdeck";
 let mainWindow = null;
 let pendingOAuthUrl = null;
 let latestBuildVersion = null;
-const simPathFile = path.join(app.getPath("userData"), "msfs-path.json");
+const appPathFile = path.join(app.getPath("userData"), "app-paths.json");
 
-function readSimPath() {
-  try { return JSON.parse(fs.readFileSync(simPathFile, "utf8")).path || ""; }
-  catch { return ""; }
+function readAppPaths() {
+  try { return JSON.parse(fs.readFileSync(appPathFile, "utf8")); }
+  catch { return {}; }
 }
 
 function handleOAuthUrl(rawUrl) {
@@ -53,30 +53,51 @@ app.on("second-instance", (_event, commandLine) => {
   }
 });
 
-ipcMain.handle("flightdeck:sim-path-get", () => readSimPath());
-ipcMain.handle("flightdeck:sim-path-set", async () => {
-  const result = await dialog.showOpenDialog({ title: "Locate Microsoft Flight Simulator 2024", properties: ["openFile"], filters: [{ name: "Applications", extensions: ["exe"] }] });
+// Store and Xbox installs block direct access to FlightSimulator2024.exe, so the
+// simulator is started through Windows or Steam instead of by file path.
+ipcMain.handle("flightdeck:sim-launch", async (_event, edition) => {
+  if (process.platform !== "win32") return { error: "MSFS 2024 can only be started on Windows." };
+  try {
+    if (edition === "steam") await shell.openExternal("steam://rungameid/2537590");
+    else spawn("explorer.exe", ["shell:AppsFolder\\Microsoft.Limitless_8wekyb3d8bbwe!App"], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+    return { ok: true };
+  } catch (error) { return { error: error.message }; }
+});
+
+const COMPANIONS = { chaseplane: "ChasePlane", vpilot: "vPilot" };
+ipcMain.handle("flightdeck:app-path", (_event, key) => readAppPaths()[key] || "");
+ipcMain.handle("flightdeck:app-choose", async (_event, key) => {
+  if (!COMPANIONS[key]) return { error: "Unknown program." };
+  const result = await dialog.showOpenDialog({ title: "Choose " + COMPANIONS[key], properties: ["openFile"], filters: [{ name: "Programs and shortcuts", extensions: ["exe", "lnk"] }] });
   if (result.canceled || !result.filePaths[0]) return { cancelled: true };
-  const selected = result.filePaths[0];
-  if (!/^FlightSimulator(2024)?\.exe$/i.test(path.basename(selected))) return { error: "Select FlightSimulator2024.exe." };
-  fs.writeFileSync(simPathFile, JSON.stringify({ path: selected }), "utf8");
-  return { path: selected };
+  fs.writeFileSync(appPathFile, JSON.stringify({ ...readAppPaths(), [key]: result.filePaths[0] }), "utf8");
+  return { ok: true };
 });
-ipcMain.handle("flightdeck:sim-launch", () => {
-  const exe = readSimPath();
-  if (!exe) return { error: "Connect the MSFS 2024 executable on the Launchpad first." };
-  return new Promise(resolve => {
-    try {
-      const child = spawn(exe, [], { detached: true, stdio: "ignore" });
-      child.once("error", error => resolve({ error: error.message }));
-      child.once("spawn", () => { child.unref(); resolve({ ok: true }); });
-    } catch (error) { resolve({ error: error.message }); }
-  });
+ipcMain.handle("flightdeck:app-launch", async (_event, key) => {
+  const file = COMPANIONS[key] && readAppPaths()[key];
+  if (!file) return { error: "Choose the program first." };
+  const error = await shell.openPath(file);
+  return error ? { error } : { ok: true };
 });
+
+// Third-party sites get their own window with no access to the app bridge.
+const SITES = { navigraph: "https://charts.navigraph.com/", vatsimradar: "https://vatsim-radar.com/" };
+const siteWindows = {};
+ipcMain.handle("flightdeck:open-site", (_event, key) => {
+  if (!SITES[key]) return { error: "Unknown site." };
+  if (siteWindows[key] && !siteWindows[key].isDestroyed()) { siteWindows[key].focus(); return { ok: true }; }
+  const win = new BrowserWindow({ width: 1280, height: 860, autoHideMenuBar: true, backgroundColor: "#0d1117",
+    webPreferences: { partition: "persist:" + key, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  siteWindows[key] = win;
+  win.loadURL(SITES[key]);
+  return { ok: true };
+});
+
 // The desktop app has no /api server, so these requests run in the main process.
 const upstream = () => import("../lib/upstream.mjs");
 ipcMain.handle("flightdeck:simbrief", async (_event, params) => (await upstream()).simbrief(params || {}));
 ipcMain.handle("flightdeck:weather", async (_event, params) => (await upstream()).weather(params || {}));
+ipcMain.handle("flightdeck:vatsim", async (_event, params) => (await upstream()).vatsim(params || {}));
 
 function broadcastBuildInfo() {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion });

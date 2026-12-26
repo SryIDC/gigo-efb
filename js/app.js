@@ -1,5 +1,7 @@
 import { decodeMetar } from "./metar.js";
 import { parseOfp } from "./ofp.js";
+import { profiles, profileFor } from "./checklists.js";
+import { startRadar, stopRadar } from "./radar.js";
 
 const $ = id => document.getElementById(id);
 /** Builds elements with text nodes only, so stored or remote text is never parsed as HTML. */
@@ -12,7 +14,8 @@ const desktop = window.flightdeckBuildInfo;
 
 const KEYS = {
   prefs: "flightdeck.efb.preferences.v1", ready: "flightdeck.efb.checklist.v1", tools: "flightdeck.tools.v1",
-  ofp: "flightdeck.simbrief.ofp.v1", pilot: "flightdeck.simbrief.userid.v1", user: "flightdeck.simbrief.user.v1", static: "flightdeck.simbrief.staticid.v1"
+  ofp: "flightdeck.simbrief.ofp.v1", pilot: "flightdeck.simbrief.userid.v1", user: "flightdeck.simbrief.user.v1", static: "flightdeck.simbrief.staticid.v1",
+  edition: "flightdeck.msfs.edition.v1"
 };
 function read(key, fallback) {
   try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; }
@@ -66,6 +69,7 @@ function show(name) {
   $("title").textContent = $(`page-${page}`).dataset.title;
   if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
   if (page === "weather" || page === "overview") loadFlightWeather();
+  if (page === "radar") startRadar(api); else stopRadar();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll(".sidebar [data-page]").forEach(b => (b.onclick = () => show(b.dataset.page)));
@@ -107,7 +111,7 @@ function renderFlight() {
   $("hero").replaceChildren(...hero);
   $("routeMap").replaceChildren(routeMap());
   $("chartMap").replaceChildren(routeMap());
-  renderOfp(); renderReadiness();
+  renderOfp(); renderReadiness(); matchChecklist();
 }
 
 function routeMap() {
@@ -366,19 +370,44 @@ function renderReadiness() {
 }
 
 // ---------- checklists ----------
-const lists = {
-  generic: ["Flight plan reviewed", "Weather source checked", "Fuel and payload entered in aircraft", "Charts reviewed", "Aircraft checklist reviewed", "Simulator setup checked"],
-  a320: ["Cockpit preparation", "ADIRS and navigation setup", "Flight plan and performance reviewed", "Before start (official checklist)", "Before taxi (official checklist)", "Before takeoff (official checklist)", "Approach and landing (official checklist)"],
-  b738: ["Cockpit preparation", "FMC and route setup", "Performance data reviewed", "Before start (official checklist)", "Before taxi (official checklist)", "Before takeoff (official checklist)", "Approach and landing (official checklist)"]
-};
+$("profile").replaceChildren(...Object.entries(profiles).map(([value, p]) => h("option", { value }, p.label)), h("option", { value: "custom" }, "My own items"));
+let matchedType = null;
+/** Picks the list for the flight's aircraft, but only when the aircraft changes. */
+function matchChecklist() {
+  if (flight.aircraft !== matchedType) {
+    matchedType = flight.aircraft;
+    $("profile").value = profileFor(flight.aircraft);
+  }
+  renderChecks();
+}
+function tickBox(key, ...label) {
+  return h("label", { className: "item" }, h("input", { type: "checkbox", checked: !!db.checks[key], onchange: e => { db.checks[key] = e.target.checked; save(); renderChecks(); } }), ...label);
+}
 function renderChecks() {
-  const profile = $("profile").value, items = profile === "custom" ? db.custom : lists[profile];
-  $("checkItems").replaceChildren(...(items.length ? items.map((text, i) => h("label", { className: "item" },
-    h("input", { type: "checkbox", checked: !!db.checks[profile + i], onchange: e => { db.checks[profile + i] = e.target.checked; save(); renderChecks(); } }),
-    h("span", {}, text),
-    profile === "custom" && h("button", { className: "btn small", type: "button", onclick: () => removeCustom(i) }, "Remove")))
-    : [empty("No custom items yet. Add one below.")]));
-  $("checkCount").textContent = `${items.filter((_, i) => db.checks[profile + i]).length} / ${items.length}`;
+  const profile = $("profile").value;
+  const open = new Set([...$("checkItems").querySelectorAll("details[open]")].map(d => d.dataset.key));
+  let done = 0, total = 0;
+  if (profile === "custom") {
+    total = db.custom.length;
+    done = db.custom.filter((_, i) => db.checks[`custom${i}`]).length;
+    $("checkItems").replaceChildren(...(total ? db.custom.map((text, i) => tickBox(`custom${i}`, h("span", {}, text),
+      h("button", { className: "btn small", type: "button", onclick: () => removeCustom(i) }, "Remove")))
+      : [empty("No items yet. Add one below.")]));
+  } else {
+    const first = !$("checkItems").querySelector(`details[data-key^="${profile}:"]`);
+    $("checkItems").replaceChildren(...profiles[profile].phases.map((phase, p) => {
+      const keys = phase.items.map((item) => `${profile}:${phase.name}:${item[0]}`);
+      const ticked = keys.filter(k => db.checks[k]).length;
+      done += ticked; total += keys.length;
+      const node = h("details", { open: first ? p === 0 : open.has(`${profile}:${p}`) },
+        h("summary", {}, h("b", {}, phase.name), h("span", { className: `chip${ticked === keys.length ? " ok" : ""}` }, `${ticked} / ${keys.length}`)),
+        h("div", { className: "list" }, phase.items.map(([challenge, response], i) => tickBox(keys[i], h("span", {}, challenge), h("b", { className: "response" }, response)))));
+      node.dataset.key = `${profile}:${p}`;
+      return node;
+    }));
+  }
+  $("checkCount").textContent = `${done} / ${total}`;
+  $("checkFor").textContent = flight.aircraft ? `Flight aircraft: ${flight.aircraft}` : "Import a flight to pick the aircraft automatically.";
 }
 function removeCustom(index) {
   const ticks = db.custom.map((_, i) => !!db.checks[`custom${i}`]);
@@ -396,7 +425,7 @@ $("addForm").onsubmit = event => {
 };
 $("resetChecks").onclick = () => {
   const profile = $("profile").value;
-  for (const key of Object.keys(db.checks)) if (key.startsWith(profile)) delete db.checks[key];
+  for (const key of Object.keys(db.checks)) if (key.startsWith(profile === "custom" ? "custom" : `${profile}:`)) delete db.checks[key];
   save(); renderChecks();
 };
 $("exportChecks").onclick = () => download("flightdeck-checklist.json", { custom: db.custom, checks: db.checks });
@@ -447,16 +476,35 @@ $("gsxConnect").onclick = () => {
   $("gsxConnect").textContent = "Reload";
 };
 async function setupSim() {
-  const hint = $("simHint"), launch = $("launchSim"), connect = $("connectSim");
-  if (!desktop?.getSimPath) { hint.textContent = "Launching the simulator works in the Windows desktop app."; return; }
-  const refresh = async () => {
-    const path = await desktop.getSimPath();
-    launch.disabled = !path; connect.disabled = false;
-    hint.textContent = path ? `Ready: ${path}` : "Choose FlightSimulator2024.exe to enable launching.";
+  const hint = $("simHint"), launch = $("launchSim"), edition = $("simEdition");
+  edition.value = readText(KEYS.edition) || "store";
+  edition.onchange = () => write(KEYS.edition, edition.value);
+  if (!desktop?.launchSim) {
+    hint.textContent = "Launching programs works in the Windows desktop app.";
+    launch.disabled = true;
+    document.querySelectorAll("[data-app] button").forEach(b => (b.disabled = true));
+    return;
+  }
+  hint.textContent = "No need to locate the simulator file. Choose where you bought it.";
+  launch.onclick = async () => { const r = await desktop.launchSim(edition.value); toast(r.error || "Starting MSFS 2024…"); };
+  for (const card of document.querySelectorAll("[data-app]")) {
+    const key = card.dataset.app, status = card.querySelector(".muted"), [open, choose] = card.querySelectorAll("button");
+    const refresh = async () => {
+      const path = await desktop.getAppPath(key);
+      open.disabled = !path;
+      status.textContent = path || "Not set. Choose its program or shortcut once.";
+    };
+    choose.onclick = async () => { const r = await desktop.chooseApp(key); if (r.error) toast(r.error); await refresh(); };
+    open.onclick = async () => { const r = await desktop.launchApp(key); if (r.error) toast(r.error); };
+    await refresh();
+  }
+}
+const sites = { navigraph: "https://charts.navigraph.com/", vatsimradar: "https://vatsim-radar.com/" };
+for (const button of document.querySelectorAll("[data-site]")) {
+  button.onclick = () => {
+    const key = button.dataset.site;
+    if (desktop?.openSite) desktop.openSite(key); else window.open(sites[key], "_blank", "noopener");
   };
-  connect.onclick = async () => { const r = await desktop.setSimPath(); if (r.error) toast(r.error); await refresh(); };
-  launch.onclick = async () => { const r = await desktop.launchSim(); toast(r.error || "Starting MSFS 2024…"); };
-  await refresh();
 }
 function showVersion(info) {
   if (info?.version) $("version").textContent = `Version ${info.version}${info.latest && info.latest !== info.version ? ` · ${info.latest} available` : ""}`;
@@ -531,5 +579,5 @@ try {
   if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; } }
 } catch { clearOfp(); }
 applyPrefs(); setInterval(tick, 1000);
-fillForm(); renderFlight(); renderChecks(); renderRadio(); renderHistory(); setupSim();
+fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim();
 show(location.hash.slice(1));

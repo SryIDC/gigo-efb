@@ -1,4 +1,4 @@
-import { simbrief, weather } from "./lib/upstream.mjs";
+import { simbrief, weather, vatsim } from "./lib/upstream.mjs";
 
 const NO_STORE = { "cache-control": "no-store" };
 const json = (body, status = 200) => Response.json(body, { status, headers: NO_STORE });
@@ -8,8 +8,8 @@ export default {
     const url = new URL(request.url);
     const only = method => request.method === method ? null : new Response("Method Not Allowed", { status: 405 });
 
-    if (url.pathname === "/api/simbrief" || url.pathname === "/api/weather") {
-      const handler = url.pathname.endsWith("simbrief") ? simbrief : weather;
+    const handler = { "/api/simbrief": simbrief, "/api/weather": weather, "/api/vatsim": vatsim }[url.pathname];
+    if (handler) {
       const denied = only("GET");
       if (denied) return denied;
       const result = await handler(Object.fromEntries(url.searchParams));
