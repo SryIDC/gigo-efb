@@ -1,3 +1,4 @@
+import { initAirportSearch } from "./airport-search.js";
 import { decodeMetar } from "./metar.js";
 import { parseOfp } from "./ofp.js";
 import { profiles, profileFor } from "./checklists.js";
@@ -1081,3 +1082,7 @@ $("discordEvents").checked=!!discordPrefs.enabled;$("discordWebhook").value=disc
 $("saveDiscord").onclick=()=>{if(saveDiscordSettings())toast("Discord webhook settings saved.");};
 $("testDiscord").onclick=async()=>{if(!saveDiscordSettings())return;try{await postDiscord({content:"Flight EFB Discord webhook test — event updates are configured."});$("discordStatus").textContent="Test message sent successfully.";toast("Discord test message sent.");}catch(error){$("discordStatus").textContent="Webhook test failed: "+error.message;}};
 setInterval(checkEventReminders,30000);
+
+
+// Airport ICAO autocomplete and hands-free lookup UX.
+initAirportSearch();
