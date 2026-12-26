@@ -69,6 +69,7 @@ function show(name) {
   $("title").textContent = $(`page-${page}`).dataset.title;
   if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
   if (page === "weather" || page === "overview") loadFlightWeather();
+  if (page === "events" && !networkEvents.length) loadEvents();
   if (page === "radar") { startRadar(api); loadVatsimAccount(); } else stopRadar();
   window.scrollTo(0, 0);
 }
