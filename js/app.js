@@ -983,12 +983,60 @@ async function loadTaxiSurfaceFromOpenStreetMap(icao) {
 }
 let taxiRouteGeoJSON={type:"FeatureCollection",features:[]};
 function routeTokens(value){return String(value||"").toUpperCase().split(/[\s,;→>\-]+/).map(s=>s.trim()).filter(Boolean).map(s=>s.replace(/^(TAXIWAY|TWY|RUNWAY|RWY)\s+/,""));}
-function drawTaxiRoute(){if(!taxiMap||!taxiMap.isStyleLoaded()){if(taxiMap)taxiMap.once("load",()=>drawTaxiRoute());return;}if(taxiMap.getSource("taxi-route"))taxiMap.getSource("taxi-route").setData(taxiRouteGeoJSON);else taxiMap.addSource("taxi-route",{type:"geojson",data:taxiRouteGeoJSON});if(!taxiMap.getLayer("taxi-route-glow"))taxiMap.addLayer({id:"taxi-route-glow",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#a855f7","line-width":["interpolate",["linear"],["zoom"],10,10,13,16,16,24,19,32],"line-opacity":0.96,"line-blur":0.4,"line-cap":"round","line-join":"round"}});if(!taxiMap.getLayer("taxi-route-line"))taxiMap.addLayer({id:"taxi-route-line",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#f3e8ff","line-width":["interpolate",["linear"],["zoom"],10,3,13,5,16,7,19,9],"line-opacity":1,"line-cap":"round","line-join":"round"}});if(!taxiMap.getLayer("taxi-route-hold-point"))taxiMap.addLayer({id:"taxi-route-hold-point",type:"circle",source:"taxi-route",filter:["==",["get","route_role"],"hold-short"],paint:{"circle-radius":9,"circle-color":"#ff3b81","circle-stroke-color":"#fff1f7","circle-stroke-width":2,"circle-opacity":1}});if(!taxiMap.getLayer("taxi-route-hold"))taxiMap.addLayer({id:"taxi-route-hold",type:"symbol",source:"taxi-route",filter:["==",["get","route_role"],"hold-short"],layout:{"text-field":"HOLD SHORT · "+($("taxiHoldRunway").value.trim().toUpperCase()||"POINT"),"text-font":["Open Sans Semibold"],"text-size":13,"text-offset":[0,1.4],"text-allow-overlap":true},paint:{"text-color":"#ff78a8","text-halo-color":"#101722","text-halo-width":3}});
-
+function drawTaxiRoute(){
+  if(!taxiMap)return;
+  if(!taxiMap.isStyleLoaded()){
+    if(!taxiMap.__taxiRouteLoadPending){
+      taxiMap.__taxiRouteLoadPending=true;
+      taxiMap.once("load",()=>{taxiMap.__taxiRouteLoadPending=false;drawTaxiSurface();drawTaxiRoute();});
+    }
+    return;
+  }
+  const source=taxiMap.getSource("taxi-route");
+  if(source)source.setData(taxiRouteGeoJSON);
+  else taxiMap.addSource("taxi-route",{type:"geojson",data:taxiRouteGeoJSON});
+  const add=(id,layer)=>{if(!taxiMap.getLayer(id))taxiMap.addLayer(layer);};
+  add("taxi-route-glow",{id:"taxi-route-glow",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#a855f7","line-width":["interpolate",["linear"],["zoom"],10,9,13,15,16,23,19,31],"line-opacity":0.95,"line-blur":0.5,"line-cap":"round","line-join":"round"}});
+  add("taxi-route-line",{id:"taxi-route-line",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#f8f1ff","line-width":["interpolate",["linear"],["zoom"],10,3,13,5,16,7,19,9],"line-opacity":1,"line-cap":"round","line-join":"round"}});
+  add("taxi-route-hold-point",{id:"taxi-route-hold-point",type:"circle",source:"taxi-route",filter:["==",["get","route_role"],"hold-short"],paint:{"circle-radius":9,"circle-color":"#ff3b81","circle-stroke-color":"#fff1f7","circle-stroke-width":2,"circle-opacity":1}});
+  add("taxi-route-hold",{id:"taxi-route-hold",type:"symbol",source:"taxi-route",filter:["==",["get","route_role"],"hold-short"],layout:{"text-field":"HOLD SHORT · "+($("taxiHoldRunway")?.value.trim().toUpperCase()||"POINT"),"text-font":["Open Sans Semibold"],"text-size":13,"text-offset":[0,1.4],"text-allow-overlap":true},paint:{"text-color":"#ff78a8","text-halo-color":"#101722","text-halo-width":3}});
   for(const id of ["taxi-route-glow","taxi-route-line","taxi-route-hold-point","taxi-route-hold"])if(taxiMap.getLayer(id))taxiMap.moveLayer(id);
   taxiMap.triggerRepaint();
 }
-function buildTaxiRoute(){const status=$("taxiRouteStatus"),state=$("taxiRouteState");if(!taxiSurface?.geojson?.features?.length){status.textContent="Load airport surface data before drawing a route.";return;}const tokens=routeTokens($("taxiRouteInput").value);if(!tokens.length){status.textContent="Enter taxiway/runway identifiers.";return;}const lines=taxiSurface.geojson.features.filter(f=>["LineString","MultiLineString"].includes(f.geometry?.type));const norm=v=>String(v||"").toUpperCase().replace(/^(TAXIWAY|TWY|RUNWAY|RWY)\s+/,"").replace(/[^A-Z0-9]/g,"");const matched=[],missing=[];for(const token of tokens){const key=norm(token),found=lines.filter(f=>[f.properties?.ref,f.properties?.local_ref,f.properties?.name,f.properties?.display_label].some(v=>norm(v)===key));if(found.length)matched.push(...found);else missing.push(token);}const uniq=[...new Map(matched.map(f=>[f.properties?.osm_id||JSON.stringify(f.geometry),f])).values()];if(!uniq.length){status.textContent="No route labels matched mapped OSM geometry. Route not drawn.";state.textContent="No match";return;}const routeFeatures=uniq.map(f=>({type:"Feature",properties:{...f.properties,route_role:"route"},geometry:f.geometry}));const hr=norm($("taxiHoldRunway").value),hold=Boolean(hr);if(hold&&hr){const runway=lines.find(f=>f.properties?.aeroway==="runway"&&norm(f.properties?.ref||f.properties?.name||f.properties?.display_label)===hr);if(runway){const coords=runway.geometry.coordinates;routeFeatures.push({type:"Feature",properties:{route_role:"hold-short"},geometry:{type:"Point",coordinates:coords[Math.floor(coords.length/2)]}});}else missing.push("hold-short "+hr);}taxiRouteGeoJSON={type:"FeatureCollection",features:routeFeatures};drawTaxiRoute();status.textContent="Route highlight active on "+uniq.length+" matched taxiway/runway feature(s)."+(missing.length?" Unmatched: "+missing.join(", ")+".":"") +" OSM geometry only; route continuity is not validated.";state.textContent=missing.length?"Partial route":"Route displayed";state.className="chip "+(missing.length?"warn":"ok");}
+function buildTaxiRoute(){
+  const status=$("taxiRouteStatus"),state=$("taxiRouteState");
+  if(!taxiSurface?.geojson?.features?.length){status.textContent="Search an airport and load its surface data before drawing.";state.textContent="Airport not loaded";return;}
+  const tokens=routeTokens($("taxiRouteInput").value);
+  if(!tokens.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();status.textContent="Enter taxiway/runway identifiers, then press Draw Route.";state.textContent="Route not set";return;}
+  const lines=taxiSurface.geojson.features.filter(f=>["LineString","MultiLineString"].includes(f.geometry?.type));
+  const norm=v=>String(v||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*/,"").replace(/[^A-Z0-9]/g,"");
+  const matched=[],missing=[];
+  for(const token of tokens){
+    const key=norm(token);
+    const found=lines.filter(f=>{
+      const p=f.properties||{};
+      const labels=[p.ref,p.local_ref,p.name,p.display_label,p.taxiway,p.runway,p.label];
+      return labels.some(v=>norm(v)===key) || labels.some(v=>String(v||"").toUpperCase().includes(key)&&key.length>1);
+    });
+    if(found.length)matched.push(...found);else missing.push(token);
+  }
+  const uniq=[...new Map(matched.map(f=>[String(f.properties?.osm_id||f.properties?.relation_id||JSON.stringify(f.geometry)),f])).values()];
+  if(!uniq.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();status.textContent="No mapped taxiway/runway labels matched: "+tokens.join(" → ")+". Check airport OSM labels.";state.textContent="No match";state.className="chip warn";return;}
+  const routeFeatures=uniq.map(f=>({type:"Feature",properties:{...f.properties,route_role:"route"},geometry:f.geometry}));
+  const hr=norm($("taxiHoldRunway").value);
+  if(hr){
+    const runway=lines.find(f=>(f.properties?.aeroway==="runway")&&[f.properties?.ref,f.properties?.name,f.properties?.display_label].some(v=>norm(v)===hr));
+    if(runway){
+      const paths=runway.geometry.type==="LineString"?[runway.geometry.coordinates]:runway.geometry.coordinates;
+      const coords=paths[0]||[];
+      if(coords.length)routeFeatures.push({type:"Feature",properties:{route_role:"hold-short"},geometry:{type:"Point",coordinates:coords[Math.floor(coords.length/2)]}});
+    }else missing.push("hold-short "+hr);
+  }
+  taxiRouteGeoJSON={type:"FeatureCollection",features:routeFeatures};
+  drawTaxiRoute();
+  status.textContent="Route drawn: "+tokens.join(" → ")+" · "+uniq.length+" mapped segment(s)."+(missing.length?" Unmatched: "+missing.join(", ")+".":"")+" OSM route geometry is illustrative; continuity is not verified.";
+  state.textContent=missing.length?"Partial route":"Route drawn";state.className="chip "+(missing.length?"warn":"ok");
+}
 function drawTaxiSurface() {
   if(!taxiMap||!taxiMap.isStyleLoaded())return;
   const data=taxiSurface?.geojson||taxiSurface;
