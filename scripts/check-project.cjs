@@ -14,7 +14,7 @@ function walk(dir) {
     return /\\.(?:js|mjs|cjs)$/.test(entry.name) && !file.startsWith("vendor/") ? [file] : [];
   });
 }
-const scripts = walk(".").map(file => file.replace(/^\.\\//, ""));
+const scripts = walk(".");
 for (const file of scripts) {
   const source = fs.readFileSync(file, "utf8");
   if (file.endsWith(".cjs")) new vm.Script(source, { filename: file });
