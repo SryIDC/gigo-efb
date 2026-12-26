@@ -177,3 +177,14 @@ code,.mono{font-variant-numeric:tabular-nums}
 #page-intelligence .stats .stat b{font:650 16px var(--mono)}
 #page-intelligence #intelActions .item{border-left:2px solid var(--accent)}
 @media(max-width:600px){.taxi-map{height:55vh;min-height:320px}}
+
+/* Dashboard polish: readable telemetry, phase badge, and map workspace */
+#page-intelligence .stats{grid-template-columns:repeat(auto-fit,minmax(145px,1fr))}
+#page-intelligence #intelPlan .stats{grid-template-columns:repeat(auto-fit,minmax(125px,1fr))}
+#page-intelligence #intelWeather .item{display:grid;grid-template-columns:minmax(0,1fr) auto;align-items:center;gap:12px}
+#page-intelligence #intelWeather small{display:block;max-width:100%;overflow-wrap:anywhere;margin-top:5px}
+#page-intelligence #intelWeather .chip{white-space:nowrap}
+#page-taxi .fields{max-width:620px}
+#page-taxi .taxi-map{box-shadow:inset 0 0 0 1px #ffffff08}
+#page-taxi .stats{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
+@media(max-width:520px){#page-intelligence #intelWeather .item{grid-template-columns:1fr;align-items:start}}
