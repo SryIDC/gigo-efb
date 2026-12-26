@@ -96,34 +96,42 @@ function setFlight(next) {
 }
 
 function renderFlight() {
+  disposeRouteMaps();
+  $("subtitle").textContent = ofp ? `${ofp.callsign || flight.callsign || "Flight"} · ${ofp.origin.icao} to ${ofp.destination.icao}` : "No SimBrief flight imported";
+  if (!ofp) {
+    const hero = [
+      h("div", { className: "row between" }, h("h2", {}, "Current flight"), h("span", { className: "chip" }, "Awaiting SimBrief OFP")),
+      h("div", { className: "empty flight-empty" }, h("div", {}, "Your flight overview is waiting for flight plan data."), h("p", { className: "muted" }, "Import a SimBrief OFP to populate airports, callsign, aircraft, route, fuel, timing and readiness details."), h("button", { className: "btn primary", onclick: () => show("flight") }, "Import from SimBrief"))
+    ];
+    $("hero").replaceChildren(...hero);
+    $("routeMap").replaceChildren(empty("Import a SimBrief OFP to display the planned route."));
+    $("chartMap").replaceChildren(empty("Import a SimBrief OFP to display flight route context."));
+    renderOfp(); renderReadiness(); matchChecklist(); setPlannedRoute([]);
+    return;
+  }
   const side = (code, name) => h("div", {}, h("div", { className: "code" }, code || "––––"), h("div", { className: "muted" }, name || ""));
-  $("subtitle").textContent = flight.dep && flight.arr ? `${flight.callsign || "Flight"} · ${flight.dep} to ${flight.arr}` : "No flight loaded";
   const hero = [
-    h("div", { className: "row between" }, h("h2", {}, "Current flight"), h("span", { className: `chip${ofp ? " ok" : ""}` }, ofp ? "From SimBrief" : "Entered manually")),
-    h("div", { className: "hero" }, side(flight.dep, ofp?.origin.name), h("div", { className: "path" }, "✈"), side(flight.arr, ofp?.destination.name)),
+    h("div", { className: "row between" }, h("h2", {}, "Current flight"), h("span", { className: "chip ok" }, "From SimBrief")),
+    h("div", { className: "hero" }, side(ofp.origin.icao, ofp.origin.name), h("div", { className: "path" }, "✈"), side(ofp.destination.icao, ofp.destination.name)),
     h("div", { className: "stats" },
-      stat("Callsign", flight.callsign), stat("Aircraft", flight.aircraft),
-      stat("Cruise", flight.cruise ? `${nf(+flight.cruise)} ft` : ""),
-      stat("Distance", ofp?.distanceNm ? `${nf(ofp.distanceNm)} NM` : ""),
-      stat("Flight time", ofp ? duration(ofp.enrouteSec) : ""),
-      stat("Block fuel", ofp?.fuel.Block !== null && ofp ? `${nf(ofp.fuel.Block)} ${ofp.units}` : ""),
-      stat("Departs", ofp ? zulu(ofp.departs) : ""))
+      stat("Callsign", ofp.callsign || flight.callsign), stat("Aircraft", ofp.aircraft || flight.aircraft),
+      stat("Cruise", ofp.cruiseFt ? `${nf(ofp.cruiseFt)} ft` : ""),
+      stat("Distance", ofp.distanceNm ? `${nf(ofp.distanceNm)} NM` : ""),
+      stat("Flight time", duration(ofp.enrouteSec)),
+      stat("Block fuel", ofp.fuel.Block !== null ? `${nf(ofp.fuel.Block)} ${ofp.units}` : ""),
+      stat("Departs", zulu(ofp.departs)))
   ];
-  if (!flight.dep && !flight.arr) hero.push(h("div", { className: "row" }, h("button", { className: "btn primary", onclick: () => show("flight") }, "Import from SimBrief")));
   if (flight.aircraft) {
     const photoPanel = h("div", { className: "aircraft-photo-panel" });
-    const photoTitle = h("div", { className: "muted" }, "Aircraft photo · Planespotters.net");
-    const photoLink = h("a", { href: "https://www.planespotters.net/search?q=" + encodeURIComponent(flight.aircraft), target: "_blank", rel: "noopener noreferrer", className: "aircraft-photo-link" }, "Search aircraft photos on Planespotters.net ↗");
-    photoPanel.append(photoTitle, photoLink);
+    photoPanel.append(h("div", { className: "muted" }, "Aircraft photo · Planespotters.net"),
+      h("a", { href: "https://www.planespotters.net/search?q=" + encodeURIComponent(flight.aircraft), target: "_blank", rel: "noopener noreferrer", className: "aircraft-photo-link" }, "Search aircraft photos on Planespotters.net ↗"));
     hero.push(photoPanel);
   }
-  disposeRouteMaps();
   $("hero").replaceChildren(...hero);
   $("routeMap").replaceChildren(routeMap());
   $("chartMap").replaceChildren(routeMap());
   renderOfp(); renderReadiness(); matchChecklist(); setPlannedRoute(plannedPoints());
 }
-
 function plannedPoints() {
   return (ofp ? [{ ...ofp.origin, ident: ofp.origin.icao }, ...ofp.fixes, { ...ofp.destination, ident: ofp.destination.icao }] : [])
     .filter(p => p.lat !== null && p.lon !== null);
@@ -486,11 +494,11 @@ const ready = {
   reset() { readyState = readyItems.map(() => false); write(KEYS.ready, readyState); renderReadiness(); }
 };
 function renderReadiness() {
-  const done = readyState.filter(Boolean).length;
-  $("readyCount").textContent = `${done} / ${readyItems.length}`;
-  $("readyBar").style.width = `${(done / readyItems.length) * 100}%`;
-  $("readiness").replaceChildren(...readyItems.map(([, label], i) => h("label", { className: "item" },
-    h("input", { type: "checkbox", checked: readyState[i], onchange: e => ready.set(i, e.target.checked) }), h("span", {}, label))));
+  const done = ofp ? readyState.filter(Boolean).length : 0;
+  $("readyCount").textContent = ofp ? `${done} / ${readyItems.length}` : "—";
+  $("readyBar").style.width = ofp ? `${(done / readyItems.length) * 100}%` : "0%";
+  $("readiness").replaceChildren(...(ofp ? readyItems.map(([, label], i) => h("label", { className: "item" },
+    h("input", { type: "checkbox", checked: readyState[i], onchange: e => ready.set(i, e.target.checked) }), h("span", {}, label))) : [empty("Import a SimBrief OFP to populate pre-flight readiness.")]));
 }
 
 // ---------- checklists ----------
