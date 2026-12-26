@@ -696,6 +696,41 @@ $("gsxConnect").onclick = () => {
   $("gsxFrame").src = `http://127.0.0.1:8744/?t=${Date.now()}`;
   $("gsxConnect").textContent = "Reload";
 };
+// ---------- Custom Launchpad apps ----------
+const CUSTOM_APPS_KEY = "flightdeck.launchpad.custom-apps.v1";
+let customApps = read(CUSTOM_APPS_KEY, []);
+if (!Array.isArray(customApps)) customApps = [];
+function renderCustomApps() {
+  const host = $("customApps"); if (!host) return;
+  host.replaceChildren();
+  customApps.forEach((item, index) => {
+    const row = h("div", { className: "row custom-app-row", style: "flex-wrap:wrap;gap:10px;padding:12px;border:1px solid var(--line,#263244);border-radius:12px" },
+      h("input", { className:"custom-app-name", value:item.name || "", placeholder:"App name", "aria-label":"App name", style:"flex:1;min-width:150px" }),
+      h("input", { className:"custom-app-path", value:item.path || "", placeholder:"Executable path", "aria-label":"App path", style:"flex:3;min-width:240px" }),
+      h("button", { className:"btn", onclick:async()=>{ if(!desktop?.chooseCustomApp)return toast("App picker is available in the Windows desktop app."); const r=await desktop.chooseCustomApp(); if(r.path){row.querySelector(".custom-app-path").value=r.path; item.path=r.path;} } }, "Browse"),
+      h("label", { className:"muted" }, h("input", { type:"checkbox", className:"custom-app-auto", checked:item.autoLaunch !== false }), " Auto-launch with MSFS"),
+      h("button", { className:"btn", onclick:()=>{customApps.splice(index,1);renderCustomApps();} }, "Remove")
+    ); host.append(row);
+  });
+}
+function readCustomAppsFromUI() {
+  customApps=[...$("customApps").querySelectorAll(".custom-app-row")].map(row=>({name:row.querySelector(".custom-app-name").value.trim()||"Custom app",path:row.querySelector(".custom-app-path").value.trim(),autoLaunch:row.querySelector(".custom-app-auto").checked})).filter(x=>x.path);
+  write(CUSTOM_APPS_KEY,customApps); return customApps;
+}
+$("addCustomApp").onclick=()=>{customApps.push({name:"",path:"",autoLaunch:true});renderCustomApps();};
+$("saveCustomApps").onclick=()=>{readCustomAppsFromUI();$("customAppsStatus").textContent="Launch list saved on this device.";toast("Custom launch list saved.");};
+async function launchCustomApps(autoOnly=false) {
+  if(!desktop?.launchCustomApp)return toast("Custom app launching is available in the Windows desktop app.");
+  const apps=readCustomAppsFromUI().filter(x=>!autoOnly||x.autoLaunch);
+  if(!apps.length){$("customAppsStatus").textContent="No apps selected for launch.";return;}
+  const results=await Promise.all(apps.map(async app=>({name:app.name,result:await desktop.launchCustomApp(app.path)})));
+  const errors=results.filter(x=>x.result.error);
+  $("customAppsStatus").textContent=errors.length?errors.map(x=>x.name+": "+x.result.error).join(" · "):"Launched "+results.length+" app(s).";
+  toast(errors.length?errors.length+" app(s) failed to launch.":"Launched "+results.length+" custom app(s).");
+}
+$("launchCustomApps").onclick=()=>launchCustomApps(false);
+renderCustomApps();
+
 async function setupSim() {
   const hint = $("simHint"), launch = $("launchSim"), edition = $("simEdition");
   edition.value = readText(KEYS.edition) || "store";
@@ -707,7 +742,7 @@ async function setupSim() {
     return;
   }
   hint.textContent = "No need to locate the simulator file. Choose where you bought it.";
-  launch.onclick = async () => { const r = await desktop.launchSim(edition.value); toast(r.error || "Starting MSFS 2024…"); };
+  launch.onclick = async () => { const r = await desktop.launchSim(edition.value); if(r.error){toast(r.error);return;} toast("Starting MSFS 2024 and selected companion apps…"); await launchCustomApps(true); };
   for (const card of document.querySelectorAll("[data-app]")) {
     const key = card.dataset.app, status = card.querySelector(".muted"), [open, choose] = card.querySelectorAll("button");
     const refresh = async () => {
