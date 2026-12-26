@@ -54,7 +54,7 @@ function parseTLR(tlr, originRunway, units) {
   const hasData = !!(result.takeoff && [result.takeoff.v1,result.takeoff.vr,result.takeoff.v2].some(Number.isFinite) || [result.landing.vrefDryKt,result.landing.dryFactoredDistanceFt].some(Number.isFinite));
   return hasData ? result : null;
 }
-\nexport function parseOfp(data) {
+export function parseOfp(data) {
   if (!data?.origin || !data?.destination) throw new Error("This file is not a SimBrief flight plan.");
   const { general = {}, aircraft = {}, atc = {}, fuel = {}, weights = {}, times = {}, params = {}, weather = {} } = data;
   const origin = airport(data.origin), destination = airport(data.destination);
