@@ -47,7 +47,7 @@ async function createMap() {
     map.addLayer({ id: "plan", type: "line", source: "plan", paint: { "line-color": "#f5bd62", "line-width": 1.5 } });
     map.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": "#8b99ac", "line-width": 1.5, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#5fd6a0", "line-width": 2.5 } });
-    map.addLayer({ id: "atc", type: "circle", source: "atc", paint: { "circle-radius": 7, "circle-color": "#5fd6a0", "circle-opacity": 0.25, "circle-stroke-color": "#5fd6a0", "circle-stroke-width": 1.5 } });
+    map.addLayer({ id: "atc", type: "circle", source: "atc", paint: { "circle-radius": 5, "circle-color": "#5fd6a0", "circle-opacity": 0.95, "circle-stroke-color": "#10251b", "circle-stroke-width": 2 } });
     map.addLayer({ id: "traffic", type: "symbol", source: "traffic", layout: {
       "icon-image": ["case", ["get", "on"], "plane-on", "plane"], "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map",
       "icon-size": ["interpolate", ["linear"], ["zoom"], 2, 0.32, 6, 0.55, 10, 0.8], "icon-allow-overlap": true, "icon-ignore-placement": true } });
