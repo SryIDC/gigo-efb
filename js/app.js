@@ -698,6 +698,10 @@ function renderSim(s) {
   $("simState").textContent = s.state === "connected" ? "Connected" : s.state === "connecting" ? "Connecting" : s.state === "error" ? "Error" : "Not connected";
   $("simState").className = `chip${s.connected ? " ok" : s.state === "error" ? " warn" : ""}`;
   $("simMessage").textContent = s.message;
+  const overviewState=$("overviewSimState"), overviewMessage=$("overviewSimMessage"), overviewConnect=$("overviewSimConnect");
+  if(overviewState){overviewState.textContent=$("simState").textContent;overviewState.className=$("simState").className;}
+  if(overviewMessage)overviewMessage.textContent=s.message;
+  if(overviewConnect)overviewConnect.disabled=s.connected||s.state==="connecting";
   $("simConnect").disabled = s.connected || s.state === "connecting";
   $("simDisconnect").disabled = !s.connected && s.state !== "connecting";
   const d = s.data;
@@ -726,6 +730,8 @@ function setupSimLink() {
   desktop.simConnectStatus().then(renderSim);
   $("simConnect").onclick = async () => renderSim(await desktop.simConnectConnect());
   $("simDisconnect").onclick = async () => renderSim(await desktop.simConnectDisconnect());
+  $("overviewSimConnect").onclick = async () => renderSim(await desktop.simConnectConnect());
+  $("overviewSimDetails").onclick = () => { location.hash="#sim"; };
   setInterval(() => { if (!$("page-sim").hidden) refreshSimlink(); }, 5000);
   window.addEventListener("hashchange", () => { if (location.hash === "#sim") refreshSimlink(); });
   refreshSimlink();
