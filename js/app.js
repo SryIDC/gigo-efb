@@ -955,7 +955,8 @@ function renderIntelligence() {
 }
 const TAXI_SURFACE_KEY = "flightdeck.taxi.surface.geojson.v1";
 let taxiSurface = read(TAXI_SURFACE_KEY, null);
-let taxiMap=null,taxiMarker=null,taxiPlaneNode=null,taxiSurfaceBounds=null;\nlet taxiFollowAircraft=true,taxiTrackUp=false,taxiNightTheme=false;
+let taxiMap=null,taxiMarker=null,taxiPlaneNode=null,taxiSurfaceBounds=null;
+let taxiFollowAircraft=true,taxiTrackUp=false,taxiNightTheme=false;
 function aircraftVisual(data){
   const title=String(data?.aircraftTitle||efbPlan()?.aircraft||"").toUpperCase();
   const engines=Number(data?.engineCount)||(/(A380|B747|B777|B787|A340|A330|A350|MD11|DC10)/.test(title)?4:/(A320|A321|A319|A220|B737|B757|B767|E190|E195|CRJ|ATR|DASH)/.test(title)?2:1);
