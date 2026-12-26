@@ -195,3 +195,18 @@ code,.mono{font-variant-numeric:tabular-nums}
 #page-settings #testDiscord,#page-settings #saveDiscord{margin-top:8px}
 .event-actions{flex-wrap:wrap;gap:8px}
 .event-actions .btn{white-space:nowrap}
+
+/* Airport surface chart: clean workspace and restrained map chrome */
+#page-taxi .card{display:grid;gap:18px}
+#page-taxi .card>.row:first-child{align-items:center;gap:16px}
+#page-taxi .card>.row:first-child h2{font-size:16px;letter-spacing:-.25px}
+#page-taxi .card>.row:first-child .muted{max-width:62ch;margin-top:5px}
+#page-taxi .fields{display:grid;grid-template-columns:minmax(160px,220px) minmax(200px,280px);gap:14px;max-width:560px}
+#page-taxi #taxiSurfaceStatus{max-width:80ch;padding:10px 13px;border:1px solid var(--line);border-radius:10px;background:color-mix(in srgb,var(--surface-2) 75%,transparent);font-size:12px;line-height:1.5}
+#page-taxi .taxi-map{height:clamp(420px,66vh,760px);min-height:420px;border:1px solid #263447;border-radius:16px;background:#0a111b;box-shadow:0 12px 32px #0002}
+#page-taxi .stats{grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:10px}
+#page-taxi #taxiNotice{font-size:12px;max-width:90ch}
+#page-taxi .maplibregl-ctrl-group{overflow:hidden;border:1px solid #2a394b;border-radius:10px;box-shadow:0 5px 18px #0004}
+#page-taxi .maplibregl-ctrl-group button{background:#111b28;color:#e6edf5}
+#page-taxi .maplibregl-ctrl-group button+button{border-top:1px solid #2a394b}
+@media(max-width:650px){#page-taxi .fields{grid-template-columns:1fr}#page-taxi .taxi-map{height:56vh;min-height:340px}#page-taxi .card{gap:14px}}
