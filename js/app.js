@@ -969,7 +969,7 @@ async function notifyDiscordNewEvents(events) {
   if(!fresh.length)return;
   // Keep webhook posts bounded; only newly seen events, max 5 per refresh.
   for(const event of fresh.slice(0,5)) {
-    try { await postDiscord({embeds:[{title:String(event.name||"VATSIM event").slice(0,256),description:String(event.short_description||"New VATSIM event published.").replace(/<[^>]*>/g," ").slice(0,1500),url:/^https:\\/\\/(my\\.vatsim\\.net|vatsim\\.net)\\//i.test(event.link||"")?event.link:"https://my.vatsim.net/events",color:5814783,fields:[{name:"Starts (UTC)",value:eventDate(event.start_time),inline:true},{name:"Airports",value:(event.airports||[]).map(a=>a.icao).filter(Boolean).join(", ").slice(0,200)||"Not specified",inline:true}],footer:{text:"Flight EFB · VATSIM event feed"}}]});sent.add(String(event.id)); }
+    try { await postDiscord({embeds:[{title:String(event.name||"VATSIM event").slice(0,256),description:String(event.short_description||"New VATSIM event published.").replace(/<[^>]*>/g," ").slice(0,1500),url:(()=>{try{const u=new URL(event.link||"");return u.protocol==="https:"&&(u.hostname==="my.vatsim.net"||u.hostname==="vatsim.net")?u.href:"https://my.vatsim.net/events";}catch{return "https://my.vatsim.net/events";}})(),color:5814783,fields:[{name:"Starts (UTC)",value:eventDate(event.start_time),inline:true},{name:"Airports",value:(event.airports||[]).map(a=>a.icao).filter(Boolean).join(", ").slice(0,200)||"Not specified",inline:true}],footer:{text:"Flight EFB · VATSIM event feed"}}]});sent.add(String(event.id)); }
     catch(error){$("discordStatus").textContent="Webhook delivery failed: "+error.message;break;}
   }
   discordPrefs.sentIds=[...sent].slice(-500);write(DISCORD_PREF_KEY,discordPrefs);
