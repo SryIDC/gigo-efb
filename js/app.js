@@ -1133,7 +1133,10 @@ function buildTaxiRoute(){
   const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*/,"").replace(/[^A-Z0-9]/g,"");
   const surfaceFeatures=features.filter(f=>{
     const kind=String(f.properties?.aeroway||"").toLowerCase();
-    return ["taxiway","taxilane","runway"].includes(kind)&&["LineString","MultiLineString","Polygon","MultiPolygon"].includes(f.geometry?.type);
+    // Route overlays must use mapped taxiway/runway centerlines only. Polygon
+    // pavement outlines can span the full taxiway width and drift visually over
+    // adjacent yellow markings, so keep them for surface display but not routing.
+    return ["taxiway","taxilane","runway"].includes(kind)&&["LineString","MultiLineString"].includes(f.geometry?.type);
   });
   const labelValues=f=>{
     const p=f.properties||{};
