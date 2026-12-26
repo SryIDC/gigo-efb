@@ -1010,6 +1010,11 @@ function drawTaxiRoute(){
   add("taxi-route-hold",{id:"taxi-route-hold",type:"symbol",source:"taxi-route",filter:["==",["get","route_role"],"hold-short"],layout:{"text-field":"HOLD SHORT · "+($("taxiHoldRunway")?.value.trim().toUpperCase()||"POINT"),"text-font":["Open Sans Semibold"],"text-size":13,"text-offset":[0,1.4],"text-allow-overlap":true},paint:{"text-color":"#ff78a8","text-halo-color":"#101722","text-halo-width":3}});
   for(const id of ["taxi-route-glow","taxi-route-line","taxi-route-hold-point","taxi-route-hold"])if(taxiMap.getLayer(id))taxiMap.moveLayer(id);
   taxiMap.triggerRepaint();
+  // Keep the clearance overlay above the airport surface styling. Otherwise the
+  // wide yellow taxiway paint can completely cover a thin route highlight.
+  for(const id of ["taxi-route-glow","taxi-route-line","taxi-route-hold-point"]){
+    if(taxiMap.getLayer(id))taxiMap.moveLayer(id);
+  }
 }
 function buildTaxiRoute(){
   const status=$("taxiRouteStatus"),state=$("taxiRouteState");
