@@ -6,9 +6,18 @@ const required = ["index.html", "app.css", "js/app.js", "js/metar.js", "js/ofp.j
 const missing = required.filter(file => !fs.existsSync(file));
 if (missing.length) throw new Error("Missing required app files: " + missing.join(", "));
 
-// Parse every script without running it, so a syntax error fails the build.
-for (const file of ["electron/main.cjs", "electron/preload.cjs", "electron/sim.cjs"]) new vm.Script(fs.readFileSync(file, "utf8"), { filename: file });
-for (const file of ["js/app.js", "js/metar.js", "js/ofp.js", "js/radar.js", "js/radar-data.js", "js/checklists.js", "lib/upstream.mjs", "lib/vatsim-auth.mjs", "worker.js", "auth.js", "account-settings.js", "auth-config.js"]) {
-  execFileSync(process.execPath, ["--input-type=module", "--check"], { input: fs.readFileSync(file), stdio: ["pipe", "inherit", "inherit"] });
+// Parse every project JavaScript file before launch/build, including future modules.
+function walk(dir) {
+  return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
+    const file = `${dir}/${entry.name}`;
+    if (entry.isDirectory()) return ["node_modules", ".git", "dist"].includes(entry.name) ? [] : walk(file);
+    return /\\.(?:js|mjs|cjs)$/.test(entry.name) && !file.startsWith("vendor/") ? [file] : [];
+  });
+}
+const scripts = walk(".").map(file => file.replace(/^\.\\//, ""));
+for (const file of scripts) {
+  const source = fs.readFileSync(file, "utf8");
+  if (file.endsWith(".cjs")) new vm.Script(source, { filename: file });
+  else execFileSync(process.execPath, ["--input-type=module", "--check"], { input: source, stdio: ["pipe", "inherit", "inherit"] });
 }
 console.log("Project sanity checks passed.");
