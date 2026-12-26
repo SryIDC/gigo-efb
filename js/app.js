@@ -954,24 +954,15 @@ function validTaxiSurface(data) {
 async function loadTaxiSurfaceFromOpenStreetMap(icao) {
   const code=String(icao||"").trim().toUpperCase();
   if(!/^[A-Z]{4}$/.test(code))throw new Error("Enter a valid 4-letter ICAO code.");
-  const query=`[out:json][timeout:30];(area["icao"="${code}"]["aeroway"="aerodrome"];area["ref"="${code}"]["aeroway"="aerodrome"];)->.airport; nwr(area.airport)["aeroway"~"^(runway|taxiway|parking_position|apron|holding_position)$"]; out geom;`;
-  const response=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:"data="+encodeURIComponent(query)});
-  if(!response.ok)throw new Error("OpenStreetMap/Overpass request failed (HTTP "+response.status+").");
-  const result=await response.json();
+  const query=`[out:json][timeout:45];(area["icao"="${code}"]["aeroway"="aerodrome"];area["ref"="${code}"]["aeroway"="aerodrome"];)->.apt;(way(area.apt)["aeroway"~"^(runway|taxiway|apron|holding_position)$"];node(area.apt)["aeroway"~"^(parking_position|holding_position)$"];);out geom;`;
+  const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.nchc.org.tw/api/interpreter"];
+  let result=null,lastError=null;
+  for(const endpoint of endpoints){try{const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8","Accept":"application/json"},body:"data="+encodeURIComponent(query)});if(!response.ok){lastError=new Error("Overpass HTTP "+response.status);continue;}result=await response.json();break;}catch(e){lastError=e;}}
+  if(!result)throw new Error("OSM lookup failed on all Overpass mirrors: "+(lastError?.message||"network error"));
   const features=[];
-  for(const el of result.elements||[]){
-    const p={...el.tags,osm_id:el.id,osm_type:el.type};
-    if(el.type==="way"&&Array.isArray(el.geometry)&&el.geometry.length>1){
-      const coords=el.geometry.map(pt=>[pt.lon,pt.lat]);
-      const kind=String(el.tags?.aeroway||"");
-      if(kind==="apron"&&coords.length>=4)features.push({type:"Feature",properties:p,geometry:{type:"Polygon",coordinates:[[...coords,coords[0]]] }});
-      else features.push({type:"Feature",properties:p,geometry:{type:"LineString",coordinates:coords}});
-    }else if(el.type==="node"&&Number.isFinite(el.lon)&&Number.isFinite(el.lat)){
-      features.push({type:"Feature",properties:p,geometry:{type:"Point",coordinates:[el.lon,el.lat]}});
-    }
-  }
-  if(!features.length)throw new Error("No airport surface features found for "+code+". OSM may not have detailed taxiways or stand labels for this airport.");
-  return {airport:code,airac:"OpenStreetMap (not AIRAC)",source:"OpenStreetMap",geojson:{type:"FeatureCollection",features}};
+  for(const el of result.elements||[]){const p={...el.tags,osm_id:el.id,osm_type:el.type};if(el.type==="way"&&el.geometry?.length>1){const coords=el.geometry.map(pt=>[pt.lon,pt.lat]);const kind=String(el.tags?.aeroway||"");if(["apron","runway"].includes(kind)&&coords.length>=4&&coords[0][0]===coords.at(-1)[0]&&coords[0][1]===coords.at(-1)[1])features.push({type:"Feature",properties:p,geometry:{type:"Polygon",coordinates:[coords]}});else features.push({type:"Feature",properties:p,geometry:{type:"LineString",coordinates:coords}});}else if(el.type==="node"&&Number.isFinite(el.lon)&&Number.isFinite(el.lat))features.push({type:"Feature",properties:p,geometry:{type:"Point",coordinates:[el.lon,el.lat]}});}
+  if(!features.length)throw new Error("No mapped airport surface features for "+code+". OSM coverage may be incomplete.");
+  return {airport:code,source:"OpenStreetMap",airac:"OSM community data",geojson:{type:"FeatureCollection",features}};
 }
 function drawTaxiSurface() {
   if(!taxiMap||!taxiMap.isStyleLoaded())return;
@@ -980,9 +971,11 @@ function drawTaxiSurface() {
   if(taxiMap.getSource("taxi-surface"))taxiMap.getSource("taxi-surface").setData(data);
   else {
     taxiMap.addSource("taxi-surface",{type:"geojson",data});
-    taxiMap.addLayer({id:"taxi-surface-lines",type:"line",source:"taxi-surface",filter:["in",["geometry-type"],"LineString","MultiLineString"],paint:{"line-color":"#f5bd62","line-width":3,"line-opacity":.9}});
-    taxiMap.addLayer({id:"taxi-surface-polygons",type:"line",source:"taxi-surface",filter:["in",["geometry-type"],"Polygon","MultiPolygon"],paint:{"line-color":"#74a9ff","line-width":2}});
-    taxiMap.addLayer({id:"taxi-surface-labels",type:"symbol",source:"taxi-surface",layout:{"text-field":["coalesce",["get","ref"],["get","local_ref"],["get","name"],["get","gate"],["get","taxiway"],["get","runway"],["get","label"],""],"text-size":12,"text-allow-overlap":true},paint:{"text-color":"#ffffff","text-halo-color":"#101923","text-halo-width":1.5}});
+    taxiMap.addLayer({id:"taxi-surface-apron-fill",type:"fill",source:"taxi-surface",filter:["==",["get","aeroway"],"apron"],paint:{"fill-color":"#24394b","fill-opacity":0.65}});
+    taxiMap.addLayer({id:"taxi-surface-lines",type:"line",source:"taxi-surface",filter:["in",["geometry-type"],"LineString","MultiLineString"],paint:{"line-color":["match",["get","aeroway"],"runway","#dce5ed","taxiway","#e9c65a","holding_position","#f08b57","#7fa9c8"],"line-width":["match",["get","aeroway"],"runway",5,"taxiway",3,2],"line-opacity":0.95}});
+    taxiMap.addLayer({id:"taxi-surface-polygons",type:"line",source:"taxi-surface",filter:["in",["geometry-type"],"Polygon","MultiPolygon"],paint:{"line-color":["match",["get","aeroway"],"runway","#dce5ed","apron","#e9c65a","#7fa9c8"],"line-width":2}});
+    taxiMap.addLayer({id:"taxi-surface-stand-points",type:"circle",source:"taxi-surface",filter:["==",["geometry-type"],"Point"],paint:{"circle-radius":5,"circle-color":"#f5bd62","circle-stroke-color":"#111923","circle-stroke-width":1.5}});
+    taxiMap.addLayer({id:"taxi-surface-labels",type:"symbol",source:"taxi-surface",layout:{"text-field":["coalesce",["get","ref"],["get","local_ref"],["get","name"],["get","gate"],["get","taxiway"],["get","runway"],["get","label"],""],"text-font":["Open Sans Semibold"],"text-size":["interpolate",["linear"],["zoom"],12,10,15,14,18,17],"text-allow-overlap":true,"symbol-placement":"line","symbol-spacing":180},paint:{"text-color":"#f7d76a","text-halo-color":"#111923","text-halo-width":2}});
   }
 }
 function renderTaxi() {
