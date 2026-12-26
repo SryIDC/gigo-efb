@@ -1030,19 +1030,26 @@ function buildTaxiRoute(){
   // source features for each clearance token. A graph built from OSM nodes
   // frequently misses intersections because OSM lines don't share identical
   // vertices, so graph traversal silently omitted requested taxiways.
-  const norm=value=>String(value||"").toUpperCase()
-    .replace(/\\b(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\b/g,"")
-    .replace(/[^A-Z0-9]/g,"");
+  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\s*/,"").replace(/[^A-Z0-9]/g,"");
   const routeLines=features.filter(f=>["LineString","MultiLineString"].includes(f.geometry?.type)&&["taxiway","taxilane","runway"].includes(String(f.properties?.aeroway||"").toLowerCase()));
   const labelValues=f=>{const p=f.properties||{};return [p.ref,p.local_ref,p.name,p.display_label,p.taxiway,p.runway,p.label,p.designator].filter(Boolean).map(String);};
+  const hasToken=(feature,token)=>{
+    const key=norm(token);
+    if(!key)return false;
+    const p=feature.properties||{};
+    // OSM usually stores the taxiway designation in ref/local_ref, but some
+    // airports only put it in a name such as "Taxiway R" or "TWY R".
+    const direct=[p.ref,p.local_ref,p.taxiway,p.runway,p.designator,p.label].filter(Boolean);
+    if(direct.some(v=>norm(v)===key))return true;
+    return labelValues(feature).some(raw=>{
+      const text=String(raw).trim();
+      const designation=text.match(/\\b(?:TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\s*([A-Z0-9]+)\\b/i);
+      return designation&&norm(designation[1])===key;
+    });
+  };
   const matched=[],missing=[];
   for(const token of tokens){
-    const key=norm(token);
-    const found=routeLines.filter(f=>labelValues(f).some(raw=>{
-      if(norm(raw)===key)return true;
-      const chunks=raw.toUpperCase().match(/[A-Z0-9]+/g)||[];
-      return chunks.some(chunk=>norm(chunk)===key)&&/\\b(TWY|TAXIWAY|TAXILANE|RWY|RUNWAY)\\b/i.test(raw);
-    }));
+    const found=routeLines.filter(f=>hasToken(f,token));
     if(found.length)matched.push(...found);else missing.push(token);
   }
   const unique=[...new Map(matched.map(f=>[f.properties?.osm_id||f.properties?.relation_id||JSON.stringify(f.geometry),f])).values()];
