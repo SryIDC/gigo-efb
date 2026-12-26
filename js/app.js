@@ -296,9 +296,21 @@ $("newFlight").onclick = () => {
 // ---------- VATSIM network events ----------
 let networkEvents = [];
 const EVENT_INTEREST_KEY = "flightdeck.vatsim.events.interested.v1";
-let interestedEvents = read(EVENT_INTEREST_KEY, {});\nconst EVENT_REMIND_KEY = "flightdeck.vatsim.events.reminders.v1";\nlet remindEvents = read(EVENT_REMIND_KEY, {});\nconst DISCORD_PREF_KEY = "flightdeck.vatsim.events.discord.v1";\nlet discordPrefs = read(DISCORD_PREF_KEY, { enabled:false, url:"", sentIds:[] });
+let interestedEvents = read(EVENT_INTEREST_KEY, {});
+const EVENT_REMIND_KEY = "flightdeck.vatsim.events.reminders.v1";
+let remindEvents = read(EVENT_REMIND_KEY, {});
+const DISCORD_PREF_KEY = "flightdeck.vatsim.events.discord.v1";
+let discordPrefs = read(DISCORD_PREF_KEY, { enabled:false, url:"", sentIds:[] });
 const saveInterested = () => write(EVENT_INTEREST_KEY, interestedEvents);
-function toggleEventReminder(event, button) {\n  const id=String(event.id ?? event.name ?? ""); if(!id)return;\n  if(remindEvents[id]) { delete remindEvents[id]; write(EVENT_REMIND_KEY,remindEvents); button.textContent="🔔 Remind me"; button.classList.remove("interested"); toast("Event reminder turned off."); return; }\n  const start=new Date(event.start_time).getTime(); if(!Number.isFinite(start)||start<=Date.now()){toast("This event has already started or has an invalid start time.");return;}\n  remindEvents[id]={id,name:event.name||"VATSIM event",start_time:event.start_time,notified:{}}; write(EVENT_REMIND_KEY,remindEvents);\n  if("Notification" in window&&Notification.permission==="default")Notification.requestPermission().catch(()=>{});\n  button.textContent="🔔 Reminder on";button.classList.add("interested");toast("Reminder enabled. You’ll get alerts 2 hours, 1 hour and 30 minutes before the event while the app is running.");checkEventReminders();\n}\nfunction toggleEventInterest(event, button) {
+function toggleEventReminder(event, button) {
+  const id=String(event.id ?? event.name ?? ""); if(!id)return;
+  if(remindEvents[id]) { delete remindEvents[id]; write(EVENT_REMIND_KEY,remindEvents); button.textContent="🔔 Remind me"; button.classList.remove("interested"); toast("Event reminder turned off."); return; }
+  const start=new Date(event.start_time).getTime(); if(!Number.isFinite(start)||start<=Date.now()){toast("This event has already started or has an invalid start time.");return;}
+  remindEvents[id]={id,name:event.name||"VATSIM event",start_time:event.start_time,notified:{}}; write(EVENT_REMIND_KEY,remindEvents);
+  if("Notification" in window&&Notification.permission==="default")Notification.requestPermission().catch(()=>{});
+  button.textContent="🔔 Reminder on";button.classList.add("interested");toast("Reminder enabled. You’ll get alerts 2 hours, 1 hour and 30 minutes before the event while the app is running.");checkEventReminders();
+}
+function toggleEventInterest(event, button) {
   const id = String(event.id ?? event.name ?? "");
   if (!id) return;
   if (interestedEvents[id]) {
@@ -349,7 +361,8 @@ function renderEvents() {
     const airports = (event.airports || []).map(a => a.icao).filter(Boolean).join(" · ");
     const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" / ")).filter(Boolean).join(", ");
     const banner = event.banner && /^https:\/\//i.test(event.banner) ? h("img", { className: "event-banner", src: event.banner, alt: "", loading: "lazy" }) : null;
-    const routeList = (event.routes || []).map(route => (route.departure || "?") + " → " + (route.arrival || "?") + (route.route ? " · " + route.route : "")).join("\n");
+    const routeList = (event.routes || []).map(route => (route.departure || "?") + " → " + (route.arrival || "?") + (route.route ? " · " + route.route : "")).join("
+");
     const description = String(event.short_description || event.description || "No event description provided.").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim();
     const link = /^https:\/\/(my\.vatsim\.net|vatsim\.net)\//i.test(event.link || "") ? event.link : "https://my.vatsim.net/events";
     return h("article", { className: "card event-card" }, banner,
