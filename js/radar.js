@@ -207,7 +207,7 @@ function drawOwn() {
   const button = $("radarMine");
   if (button) button.hidden = !own;
   if (!mapReady) return;
-  map.getSource("own").setData(collection(own ? [feature("Point", [own.longitude, own.latitude], { heading: own.headingTrue })] : []));
+  map.getSource("own").setData(collection(own ? [feature("Point", [own.longitude, own.latitude], { heading: own.headingTrue, aircraft: own.aircraftTitle || "", engines: own.engineCount || 2, size: /A380|B747|B777|B787|A340|A330|A350|MD11|DC10/i.test(own.aircraftTitle||"") ? 1.35 : /C172|C152|DA40|SR22|TBM|PC12|KING AIR/i.test(own.aircraftTitle||"") ? 0.68 : 1 })] : []));
   map.getSource("owntrail").setData(collection(ownTrail.length > 1 ? [feature("LineString", unwrap(ownTrail))] : []));
   map.getSource("plan").setData(collection(planned.length > 1 ? [feature("LineString", unwrap(planned))] : []));
   if (own && followOwn) map.easeTo({ center: [own.longitude, own.latitude], duration: 800 });
