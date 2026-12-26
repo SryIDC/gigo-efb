@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { decodeMetar } from "../js/metar.js";
 import { parseOfp, toSeconds, toDate } from "../js/ofp.js";
-import { simbrief, weather } from "../lib/upstream.mjs";
+import { simbrief, weather, events } from "../lib/upstream.mjs";
 
 const reply = (body, status = 200) => Promise.resolve(new Response(body, { status }));
 const sample = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url)));
@@ -85,6 +85,17 @@ test("weather uses VATSIM JSON METAR response", async () => {
 test("weather distinguishes API outage from missing report", async () => {
   assert.equal((await weather({ icao: "VOMM" }, () => Promise.reject(new Error("offline")))).status, 502);
   assert.equal((await weather({ icao: "ZZZZ" }, () => reply("[]"))).status, 404);
+});
+
+test("VATSIM events fetches and validates current event list", async () => {
+  let asked;
+  const payload = { data: [{ id: 10, name: "Fly-in", type: "Event", start_time: "2027-01-01T10:00:00Z", end_time: "2027-01-01T13:00:00Z", airports: [{ icao: "EGLL" }] }] };
+  const r = await events(url => { asked = url; return reply(JSON.stringify(payload)); });
+  assert.equal(asked, "https://my.vatsim.net/api/v2/events/latest");
+  assert.equal(r.status, 200);
+  assert.equal(r.body.events[0].name, "Fly-in");
+  assert.equal((await events(() => reply('{"events":[]}', 200))).status, 502);
+  assert.equal((await events(() => Promise.reject(new Error("offline")))).status, 502);
 });
 test("radar maths: distance, progress and schedule", async () => {
   const { distanceNm, progress, schedule, registration, frequencies } = await import("../js/radar-data.js");
