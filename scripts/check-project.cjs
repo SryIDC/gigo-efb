@@ -26,11 +26,11 @@ for (const htmlFile of ["index.html", "radar.html", "auth.html", "account-settin
   const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   // Structural validation: navigation targets, duplicate IDs and local asset references.
   if (htmlFile === "index.html") {
-    const pageIds = new Set([...html.matchAll(/<section\\b[^>]*\\bid=["']page-([^"']+)["']/gi)].map(m => m[1]));
-    const navTargets = [...html.matchAll(/<button\\b[^>]*\\bdata-page=["']([^"']+)["']/gi)].map(m => m[1]);
+    const pageIds = new Set([...html.matchAll(/<section\b[^>]*\bid=["']page-([^"']+)["']/gi)].map(m => m[1]));
+    const navTargets = [...html.matchAll(/<button\b[^>]*\bdata-page=["']([^"']+)["']/gi)].map(m => m[1]);
     const missingPages = [...new Set(navTargets.filter(target => !pageIds.has(target)))];
     if (missingPages.length) throw new Error(`index.html: navigation points to missing pages: ${missingPages.join(", ")}`);
-    const ids = [...html.matchAll(/\\bid=["']([^"']+)["']/gi)].map(m => m[1]);
+    const ids = [...html.matchAll(/\bid=["']([^"']+)["']/gi)].map(m => m[1]);
     const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
     if (duplicates.length) throw new Error(`index.html: duplicate HTML IDs: ${[...new Set(duplicates)].join(", ")}`);
   }
@@ -45,7 +45,11 @@ for (const htmlFile of ["index.html", "radar.html", "auth.html", "account-settin
     if (!source || /\bsrc\s*=/i.test(attrs)) continue;
     const filename = `${htmlFile}:inline-script-${++scriptIndex}`;
     if (/\btype\s*=\s*["']module["']/i.test(attrs)) {
-      const tempFile = path.join(os.tmpdir(), `efb-inline-${process.pid}-${scriptIndex}.mjs`);\n      try {\n        fs.writeFileSync(tempFile, source);\n        execFileSync(process.execPath, ["--check", tempFile], { stdio: "inherit" });\n      } finally {\n        fs.rmSync(tempFile, { force: true });\n      }
+      const tempFile = path.join(os.tmpdir(), `efb-inline-${process.pid}-${scriptIndex}.mjs`);
+      try {\n        fs.writeFileSync(tempFile, source);
+        execFileSync(process.execPath, ["--check", tempFile], { stdio: "inherit" });
+      } finally {\n        fs.rmSync(tempFile, { force: true });
+      }
     } else {
       new vm.Script(source, { filename });
     }
