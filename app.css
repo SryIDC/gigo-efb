@@ -211,6 +211,30 @@ code,.mono{font-variant-numeric:tabular-nums}
 #page-taxi .maplibregl-ctrl-group button+button{border-top:1px solid #2a394b}
 @media(max-width:650px){#page-taxi .fields{grid-template-columns:1fr}#page-taxi .taxi-map{height:56vh;min-height:340px}#page-taxi .card{gap:14px}}
 
+/* Compact single-screen Taxi Assistant workspace */
+#page-taxi{padding-top:8px;padding-bottom:8px}
+#page-taxi .card{gap:9px;padding:16px 18px}
+#page-taxi .card>.row:first-child{margin-bottom:0}
+#page-taxi .card>.row:first-child .muted{font-size:11px;line-height:1.35;margin-top:3px}
+#page-taxi .fields{grid-template-columns:170px 220px;gap:10px;max-width:420px}
+#page-taxi .field{gap:5px;font-size:11px}
+#page-taxi .field input,#page-taxi .field select{min-height:34px;padding:7px 10px;font-size:12px}
+#page-taxi #taxiSurfaceStatus{padding:6px 10px;margin:0;font-size:11px;line-height:1.35}
+#page-taxi .taxi-route-panel{display:grid;gap:7px;padding:10px 12px;border:1px solid var(--line);border-radius:12px;background:color-mix(in srgb,var(--surface-2) 45%,transparent)}
+#page-taxi .taxi-route-panel .row:first-child{gap:10px;align-items:center}
+#page-taxi .taxi-route-panel h3{font-size:13px;margin:0}
+#page-taxi .taxi-route-panel .muted{font-size:10px;line-height:1.35;margin:3px 0 0;max-width:100ch}
+#page-taxi .taxi-token-editor{min-height:38px;padding:5px 8px;gap:5px}
+#page-taxi .taxi-route-actions{align-items:center;gap:10px}
+#page-taxi .taxi-route-actions .field{max-width:180px}
+#page-taxi .taxi-route-actions .check{font-size:11px}
+#page-taxi #taxiRouteStatus{font-size:10px;line-height:1.3;margin:0}
+#page-taxi .taxi-map{height:clamp(300px,48vh,540px);min-height:300px;border-radius:12px}
+#page-taxi .stats{gap:6px}
+#page-taxi .stats .stat{padding:8px 10px}
+#page-taxi #taxiNotice{font-size:10px;line-height:1.3;margin:0}
+@media(max-height:850px){#page-taxi .taxi-map{height:43vh;min-height:260px}#page-taxi .card{gap:7px;padding:12px 14px}#page-taxi .taxi-route-panel{padding:8px 10px}}
+@media(max-width:650px){#page-taxi .fields{grid-template-columns:1fr 1fr}#page-taxi .taxi-map{height:42vh;min-height:250px}#page-taxi .card{gap:8px;padding:12px}}
 /* Live aircraft position marker */
 .taxi-aircraft-marker{display:grid;place-items:center;pointer-events:none;filter:drop-shadow(0 2px 4px #000b);transform-origin:50% 50%;will-change:transform}
 .taxi-aircraft-marker svg{display:block;width:100%;height:100%;overflow:visible}
