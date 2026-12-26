@@ -109,6 +109,13 @@ function renderFlight() {
       stat("Departs", ofp ? zulu(ofp.departs) : ""))
   ];
   if (!flight.dep && !flight.arr) hero.push(h("div", { className: "row" }, h("button", { className: "btn primary", onclick: () => show("flight") }, "Import from SimBrief")));
+  if (flight.aircraft) {
+    const photoPanel = h("div", { className: "aircraft-photo-panel" });
+    const photoTitle = h("div", { className: "muted" }, "Aircraft photo · Planespotters.net");
+    const photoLink = h("a", { href: "https://www.planespotters.net/search?q=" + encodeURIComponent(flight.aircraft), target: "_blank", rel: "noopener noreferrer", className: "aircraft-photo-link" }, "Search aircraft photos on Planespotters.net ↗");
+    photoPanel.append(photoTitle, photoLink);
+    hero.push(photoPanel);
+  }
   $("hero").replaceChildren(...hero);
   $("routeMap").replaceChildren(routeMap());
   $("chartMap").replaceChildren(routeMap());
