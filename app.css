@@ -106,3 +106,9 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 #eventsGrid .event-banner{display:block;width:calc(100% + 36px);height:180px;object-fit:cover}
 @media(max-width:1100px){#eventsGrid.events-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:680px){#eventsGrid.events-grid{grid-template-columns:minmax(0,1fr)}}
+
+/* Reliable responsive event card grid: override inherited page/card sizing */
+#page-events #eventsGrid.events-grid{display:grid!important;grid-template-columns:repeat(auto-fit,minmax(min(100%,300px),1fr))!important;gap:18px!important;width:100%;align-items:stretch;}
+#page-events #eventsGrid>.event-card{display:flex!important;flex-direction:column!important;width:auto!important;min-width:0!important;height:auto!important;min-height:390px;box-sizing:border-box;}
+#page-events .event-card .event-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;}
+@media(max-width:640px){#page-events #eventsGrid.events-grid{grid-template-columns:minmax(0,1fr)!important;}}
