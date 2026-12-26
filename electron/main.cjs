@@ -215,6 +215,24 @@ ipcMain.handle("flightdeck:vatsim-logout", async () => {
   return vatsimAccount();
 });
 
+
+// Local scenery package inventory and normalized airport cache (no raw asset redistribution).
+const { createSceneryEngine } = require("./scenery-engine.cjs");
+const sceneryEngine = createSceneryEngine({ userDataPath: app.getPath("userData") });
+ipcMain.handle("flightdeck:scenery-inventory", () => sceneryEngine.inventory());
+ipcMain.handle("flightdeck:scenery-cache-load", (_event, icao) => sceneryEngine.load(icao));
+ipcMain.handle("flightdeck:scenery-cache-import", async () => {
+  const result = await dialog.showOpenDialog({ title: "Import airport data JSON", properties: ["openFile"], filters: [{ name: "Airport JSON", extensions: ["json"] }] });
+  if (result.canceled || !result.filePaths[0]) return { cancelled: true };
+  return { ok: true, airport: sceneryEngine.importAirport(result.filePaths[0]) };
+});
+ipcMain.handle("flightdeck:scenery-cache-export", async (_event, icao) => {
+  const result = await dialog.showSaveDialog({ title: "Export airport data", defaultPath: String(icao || "airport").toUpperCase() + ".json", filters: [{ name: "Airport JSON", extensions: ["json"] }] });
+  if (result.canceled || !result.filePath) return { cancelled: true };
+  return { ok: true, path: sceneryEngine.exportAirport(icao, result.filePath) };
+});
+ipcMain.handle("flightdeck:scenery-extract", (_event, icao) => sceneryEngine.extract(icao));
+
 function createWindow(openAuth = false) {
   mainWindow = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620,
