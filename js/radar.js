@@ -82,15 +82,16 @@ async function refresh() {
     if (data.status !== 200) throw new Error(data.body.error);
     feed = data.body;
     if (radios.status === 200) transceivers = radios.body;
-    for (const p of feed.pilots) {
-      const trail = trails.get(p.callsign) || [];
+    // Keep history only for the selected flight; recording 240 points for every pilot retains a large amount of map data.
+    for (const key of trails.keys()) if (key !== selected) trails.delete(key);
+    const tracked = feed.pilots.find(p => p.callsign === selected);
+    if (tracked) {
+      const trail = trails.get(selected) || [];
       const last = trail.at(-1);
-      let lon = p.longitude;
+      let lon = tracked.longitude;
       if (last) lon += 360 * Math.round((last[0] - lon) / 360);
-      if (!last || last[0] !== lon || last[1] !== p.latitude) trails.set(p.callsign, [...trail, [lon, p.latitude]].slice(-240));
+      if (!last || last[0] !== lon || last[1] !== tracked.latitude) trails.set(selected, [...trail, [lon, tracked.latitude]].slice(-60));
     }
-    const online = new Set(feed.pilots.map(p => p.callsign));
-    for (const key of trails.keys()) if (!online.has(key)) trails.delete(key);
     status(`${feed.pilots.length} aircraft · ${feed.controllers.filter(c => c.facility > 0).length} controllers · updated ${new Date(feed.general.update_timestamp).toISOString().slice(11, 19)}Z`);
     draw();
   } catch (error) {
