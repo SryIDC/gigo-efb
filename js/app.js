@@ -1120,6 +1120,13 @@ function renderTaxi() {
   const state=$("taxiState"), stats=$("taxiStats"), host=$("taxiMap"); if(!state||!host)return;
   if(!taxiSurface){host.hidden=true;return;}
   const d=efbLive; state.textContent=d?"SimConnect live":"Waiting for simulator";state.className="chip"+(d?" ok":" warn");
+  const hudConn=$("taxiHudConnection"),hudOn=$("taxiHudOn"),hudNext=$("taxiHudNext"),hudSpeed=$("taxiHudSpeed"),hudHeading=$("taxiHudHeading");
+  if(hudConn){hudConn.textContent=d?"SIM CONNECTED":"SIM OFFLINE";hudConn.className="chip "+(d?"ok":"warn");}
+  if(hudOn)hudOn.textContent=d&&d.onGround?"AIRCRAFT LIVE":d?"AIRBORNE":"Awaiting simulator";
+  const routeText=String($("taxiRouteInput")?.value||"").trim().split(/[ ,>\\/]+/).filter(Boolean);
+  if(hudNext)hudNext.textContent=routeText[0]||"No route loaded";
+  if(hudSpeed)hudSpeed.textContent=d&&Number.isFinite(d.groundSpeedKt)?nf(d.groundSpeedKt)+" kt":"— kt";
+  if(hudHeading)hudHeading.textContent=d&&Number.isFinite(d.headingTrue)?Math.round((d.headingTrue+360)%360)+"°":"—°";
   stats.replaceChildren(...(d?[stat("Latitude",Number(d.latitude).toFixed(5)),stat("Longitude",Number(d.longitude).toFixed(5)),stat("Heading",nf((d.headingTrue+360)%360)+"°"),stat("Ground speed",nf(d.groundSpeedKt)+" kt"),stat("Ground state",d.onGround?"On surface":"Airborne")]:[stat("Position","Unavailable"),stat("Connection","Connect in Simulator link")]));
   if(!window.maplibregl){host.textContent="Map library unavailable. Check internet access or vendor map assets.";return;}
   if(!taxiMap){host.replaceChildren();taxiMap=new maplibregl.Map({container:host,style:{version:8,sources:{},layers:[{id:"airport-canvas",type:"background",paint:{"background-color":"#0b1118"}}]},center:[80.17,13.08],zoom:10,pitch:0,bearing:0,maxPitch:0,antialias:true,fadeDuration:0,maxTileCacheSize:24});taxiMap.addControl(new maplibregl.NavigationControl({showCompass:false,visualizePitch:false}),"top-right");taxiMap.on("error",()=>{const note=$("taxiNotice");if(note)note.textContent="Map tiles/style could not load. Verify internet access; live SimConnect position remains available in the data panel.";});taxiMap.on("load",()=>{drawTaxiSurface();drawTaxiRoute();});}
