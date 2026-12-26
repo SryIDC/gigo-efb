@@ -627,7 +627,60 @@ $("saveProfile").onclick = () => {
   save(); toast("Profile saved");
 };
 
-// ---------- simulator link ----------
+
+// ---------- live landing / takeoff monitor ----------
+const MONITOR_KEY = "flightdeck.monitor.records.v1";
+let monitorRecords = read(MONITOR_KEY, { takeoff: null, landing: null });
+let previousTelemetry = null;
+function monitorStat(label, value) { return stat(label, value ?? "—"); }
+function renderMonitor() {
+  const d = previousTelemetry;
+  $("monitorState").textContent = d ? "Live samples" : "Waiting for MSFS";
+  $("monitorState").className = "chip" + (d ? " ok" : " warn");
+  $("monitorLive").replaceChildren(...(d ? [
+    monitorStat("Indicated airspeed", Number.isFinite(d.indicatedAirspeedKt) ? nf(d.indicatedAirspeedKt)+" kt" : "—"),
+    monitorStat("Ground speed", Number.isFinite(d.groundSpeedKt) ? nf(d.groundSpeedKt)+" kt" : "—"),
+    monitorStat("Vertical speed", Number.isFinite(d.verticalSpeedFpm) ? nf(d.verticalSpeedFpm)+" fpm" : "—"),
+    monitorStat("Altitude", Number.isFinite(d.altitudeFt) ? nf(d.altitudeFt)+" ft" : "—"),
+    monitorStat("Heading", Number.isFinite(d.headingTrue) ? nf((d.headingTrue+360)%360)+"°" : "—"),
+    monitorStat("Aircraft state", d.onGround ? "Ground" : "Airborne")
+  ] : [empty("Connect MSFS in Simulator link to begin continuous monitoring.")]));
+  $("monitorUpdated").textContent = d ? "Latest sample · "+new Date().toLocaleTimeString() : "No live samples received.";
+  const t=monitorRecords.takeoff;
+  $("takeoffState").textContent=t ? "Recorded" : "No takeoff recorded";
+  $("monitorTakeoff").replaceChildren(...(t ? [
+    monitorStat("Lift-off IAS", nf(t.ias)+" kt"),monitorStat("Lift-off ground speed",nf(t.gs)+" kt"),
+    monitorStat("Lift-off vertical speed",nf(t.vs)+" fpm"),monitorStat("Altitude",nf(t.altitude)+" ft"),
+    monitorStat("Recorded",new Date(t.time).toLocaleString()),
+    monitorStat("SimBrief V1",Number.isFinite(ofp?.performance?.takeoff?.v1)?nf(ofp.performance.takeoff.v1)+" kt":"—"),
+    monitorStat("SimBrief VR",Number.isFinite(ofp?.performance?.takeoff?.vr)?nf(ofp.performance.takeoff.vr)+" kt":"—"),
+    monitorStat("SimBrief V2",Number.isFinite(ofp?.performance?.takeoff?.v2)?nf(ofp.performance.takeoff.v2)+" kt":"—")
+  ]:[empty("Takeoff data will be captured automatically when the aircraft transitions from ground to airborne.")]));
+  const l=monitorRecords.landing;
+  $("landingState").textContent=l ? "Recorded" : "No landing recorded";
+  $("monitorLanding").replaceChildren(...(l ? [
+    monitorStat("Touchdown IAS",nf(l.ias)+" kt"),monitorStat("Touchdown ground speed",nf(l.gs)+" kt"),
+    monitorStat("Touchdown vertical speed",nf(l.vs)+" fpm"),monitorStat("Touchdown altitude",nf(l.altitude)+" ft"),
+    monitorStat("Heading",nf((l.heading+360)%360)+"°"),monitorStat("Recorded",new Date(l.time).toLocaleString())
+  ]:[empty("Touchdown data will be captured automatically when the aircraft transitions from airborne to ground.")]));
+}
+function monitorSample(d) {
+  if (!d) return;
+  const prev=previousTelemetry;
+  if (prev && prev.onGround && !d.onGround) {
+    monitorRecords.takeoff={ias:d.indicatedAirspeedKt,gs:d.groundSpeedKt,vs:d.verticalSpeedFpm,altitude:d.altitudeFt,heading:d.headingTrue,time:Date.now()};
+    write(MONITOR_KEY,monitorRecords);
+  } else if (prev && !prev.onGround && d.onGround) {
+    // Use the last airborne sample to approximate the touchdown vertical speed.
+    monitorRecords.landing={ias:prev.indicatedAirspeedKt,gs:prev.groundSpeedKt,vs:prev.verticalSpeedFpm,altitude:prev.altitudeFt,heading:prev.headingTrue,time:Date.now()};
+    write(MONITOR_KEY,monitorRecords);
+  }
+  previousTelemetry=d;
+  if (!$("page-monitor").hidden) renderMonitor();
+}
+$("clearMonitor").onclick=()=>{monitorRecords={takeoff:null,landing:null};write(MONITOR_KEY,monitorRecords);renderMonitor();toast("Recorded takeoff and landing data cleared.");};
+renderMonitor();
+\n// ---------- simulator link ----------
 function renderSim(s) {
   $("simState").textContent = s.state === "connected" ? "Connected" : s.state === "connecting" ? "Connecting" : s.state === "error" ? "Error" : "Not connected";
   $("simState").className = `chip${s.connected ? " ok" : s.state === "error" ? " warn" : ""}`;
@@ -640,7 +693,7 @@ function renderSim(s) {
     stat("Heading (true)", `${nf((d.headingTrue + 360) % 360)}°`), stat("Ground speed", `${nf(d.groundSpeedKt)} kt`),
     stat("Indicated airspeed", `${nf(d.indicatedAirspeedKt)} kt`), stat("Vertical speed", `${nf(d.verticalSpeedFpm)} fpm`),
     stat("Callsign", d.callsign), stat("State", d.onGround ? "On ground" : "Airborne")] : []));
-  setOwnAircraft(d);
+  setOwnAircraft(d);\n  monitorSample(d);
 }
 async function refreshSimlink() {
   const { running } = await desktop.simlinkStatus();
