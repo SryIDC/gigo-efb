@@ -1104,17 +1104,17 @@ function drawTaxiRoute(){
   if(source)source.setData(taxiRouteGeoJSON);
   else taxiMap.addSource("taxi-route",{type:"geojson",data:taxiRouteGeoJSON});
   const add=(id,layer)=>{if(!taxiMap.getLayer(id))taxiMap.addLayer(layer);};
-  add("taxi-route-casing",{id:"taxi-route-casing",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#102c1b","line-width":["interpolate",["linear"],["zoom"],10,8,13,14,16,23,19,31],"line-opacity":0.88,"line-cap":"round","line-join":"round"}});
+  add("taxi-route-surface-fill",{id:"taxi-route-surface-fill",type:"fill",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"fill-color":"#36ff83","fill-opacity":0.28}});\n  add("taxi-route-casing",{id:"taxi-route-casing",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#102c1b","line-width":["interpolate",["linear"],["zoom"],10,8,13,14,16,23,19,31],"line-opacity":0.88,"line-cap":"round","line-join":"round"}});
   add("taxi-route-glow",{id:"taxi-route-glow",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#24ff75","line-width":["interpolate",["linear"],["zoom"],10,12,13,19,16,29,19,40],"line-opacity":0.30,"line-blur":4,"line-cap":"round","line-join":"round"}});
   add("taxi-route-line",{id:"taxi-route-line",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#39f86b","line-width":["interpolate",["linear"],["zoom"],10,5,13,8,16,13,19,18],"line-opacity":0.62,"line-cap":"round","line-join":"round"}});
   add("taxi-route-center",{id:"taxi-route-center",type:"line",source:"taxi-route",filter:["==",["get","route_role"],"route"],paint:{"line-color":"#b8ffca","line-width":["interpolate",["linear"],["zoom"],10,1,13,1.5,16,2,19,2.5],"line-opacity":0.95,"line-cap":"round","line-join":"round"}});
   add("taxi-route-hold-point",{id:"taxi-route-hold-point",type:"circle",source:"taxi-route",filter:["==",["get","route_role"],"hold-short"],paint:{"circle-radius":9,"circle-color":"#ff3b81","circle-stroke-color":"#fff1f7","circle-stroke-width":2,"circle-opacity":1}});
   add("taxi-route-hold",{id:"taxi-route-hold",type:"symbol",source:"taxi-route",filter:["==",["get","route_role"],"hold-short"],layout:{"text-field":"HOLD SHORT · "+($("taxiHoldRunway")?.value.trim().toUpperCase()||"POINT"),"text-font":["Open Sans Semibold"],"text-size":13,"text-offset":[0,1.4],"text-allow-overlap":true},paint:{"text-color":"#ff78a8","text-halo-color":"#101722","text-halo-width":3}});
-  for(const id of ["taxi-route-casing","taxi-route-glow","taxi-route-line","taxi-route-center","taxi-route-hold-point","taxi-route-hold"])if(taxiMap.getLayer(id))taxiMap.moveLayer(id);
+  for(const id of ["taxi-route-surface-fill","taxi-route-casing","taxi-route-glow","taxi-route-line","taxi-route-center","taxi-route-hold-point","taxi-route-hold"])if(taxiMap.getLayer(id))taxiMap.moveLayer(id);
   taxiMap.triggerRepaint();
   // Keep the clearance overlay above the airport surface styling. Otherwise the
   // wide yellow taxiway paint can completely cover a thin route highlight.
-  for(const id of ["taxi-route-casing","taxi-route-glow","taxi-route-line","taxi-route-center","taxi-route-hold-point"]){
+  for(const id of ["taxi-route-surface-fill","taxi-route-casing","taxi-route-glow","taxi-route-line","taxi-route-center","taxi-route-hold-point"]){
     if(taxiMap.getLayer(id))taxiMap.moveLayer(id);
   }
 }
@@ -1125,27 +1125,41 @@ function buildTaxiRoute(){
   if(!features.length){if(status)status.textContent="Load airport surface data before drawing a route.";setState("Airport not loaded");return;}
   const tokens=routeTokens($("taxiRouteInput")?.value||"");
   if(!tokens.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="Enter taxiway identifiers in clearance order.";setState("Route not set");return;}
-  // Revert to the first proven route-display behavior: highlight the actual
-  // source features for each clearance token. A graph built from OSM nodes
-  // frequently misses intersections because OSM lines don't share identical
-  // vertices, so graph traversal silently omitted requested taxiways.
-  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*/,"").replace(/[^A-Z0-9]/g,"");
-  const routeLines=features.filter(f=>["LineString","MultiLineString"].includes(f.geometry?.type)&&["taxiway","taxilane","runway"].includes(String(f.properties?.aeroway||"").toLowerCase()));
-  const labelValues=f=>{const p=f.properties||{};return [p.ref,p.local_ref,p.name,p.display_label,p.taxiway,p.runway,p.label,p.designator].filter(Boolean).map(String);};
+  // Match the actual OSM surface features by their mapped designators.
+  // OSM contributors use ref/local_ref/name and occasionally only a name like
+  // "Taxiway R"; normalize these consistently, without inventing connector lines.
+  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\s*/,"").replace(/[^A-Z0-9]/g,"");
+  const routeFeatures=features.filter(f=>{
+    const kind=String(f.properties?.aeroway||"").toLowerCase();
+    return ["taxiway","taxilane","runway"].includes(kind)&&["LineString","MultiLineString","Polygon","MultiPolygon"].includes(f.geometry?.type);
+  });
+  const labelValues=f=>{
+    const p=f.properties||{};
+    return [p.ref,p.local_ref,p.name,p.display_name,p.display_label,p.taxiway,p.runway,p.label,p.designator,p.description].filter(Boolean).map(String);
+  };
   const hasToken=(feature,token)=>{
-    const key=norm(token);
-    if(!key)return false;
+    const key=norm(token);if(!key)return false;
     const p=feature.properties||{};
-    // OSM usually stores the taxiway designation in ref/local_ref, but some
-    // airports only put it in a name such as "Taxiway R" or "TWY R".
     const direct=[p.ref,p.local_ref,p.taxiway,p.runway,p.designator,p.label].filter(Boolean);
     if(direct.some(v=>norm(v)===key))return true;
     return labelValues(feature).some(raw=>{
-      const text=String(raw).trim();
-      const designation=text.match(/\b(?:TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*([A-Z0-9]+)\b/i);
-      return designation&&norm(designation[1])===key;
+      const text=String(raw).toUpperCase();
+      const patterns=[
+        new RegExp("\\\\b(?:TAXIWAY|TAXILANE|TWY)\\\\s*"+key+"\\\\b"),
+        new RegExp("\\\\b(?:RUNWAY|RWY)\\\\s*"+key+"\\\\b")
+      ];
+      return patterns.some(pattern=>pattern.test(text))||norm(text)===key;
     });
   };
+  const matched=[],missing=[];
+  for(const token of tokens){
+    const found=routeFeatures.filter(f=>{
+      const kind=String(f.properties?.aeroway||"").toLowerCase();
+      const runwayToken=/^(?:RWY|RUNWAY)\\s*/i.test(token)||/^\\d{2}[LRC]?\\/?\\d{2}[LRC]?$/i.test(token);
+      return (runwayToken?kind==="runway":kind==="taxiway"||kind==="taxilane")&&hasToken(f,token);
+    });
+    if(found.length)matched.push(...found);else missing.push(token);
+  }
   const matched=[],missing=[];
   for(const token of tokens){
     const found=routeLines.filter(f=>hasToken(f,token));
@@ -1179,7 +1193,7 @@ function applyTaxiMapOptions(){
   visibility(["taxi-surface-runway-fill","taxi-surface-runway-edge","taxi-surface-runway-pavement","taxi-surface-runway-lines","taxi-surface-runway-centerline","taxi-surface-runway-labels","taxi-surface-endpoint-labels"],$("taxiShowRunways")?.checked!==false);
   visibility(["taxi-surface-gates","taxi-surface-stands","taxi-surface-point-labels","taxi-surface-holdings"],$("taxiShowStands")?.checked!==false);
   visibility(["taxi-surface-parking-area-fill","taxi-surface-parking-area-edge","taxi-surface-apron-fill","taxi-surface-apron-edge","taxi-surface-terminal-fill"],$("taxiShowAprons")?.checked!==false);
-  visibility(["taxi-route-glow","taxi-route-line","taxi-route-hold-point","taxi-route-hold"],$("taxiShowRoute")?.checked!==false);
+  visibility(["taxi-route-surface-fill","taxi-route-glow","taxi-route-line","taxi-route-hold-point","taxi-route-hold"],$("taxiShowRoute")?.checked!==false);
   if(taxiPlaneNode)taxiPlaneNode.style.display=$("taxiShowAircraft")?.checked===false?"none":"";
   const bg=taxiNightTheme?"#070d16":"#dbe4eb";
   if(taxiMap.getLayer("taxi-surface-background"))taxiMap.setPaintProperty("taxi-surface-background","background-color",bg);
