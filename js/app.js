@@ -1,5 +1,5 @@
 import { initAirportSearch } from "./airport-search.js";
-import airports from "./data/airports.js";
+import airportCoordinates from "./data/airports.js";
 import { decodeMetar } from "./metar.js";
 import { parseOfp } from "./ofp.js";
 import { profiles, profileFor } from "./checklists.js";
@@ -1047,7 +1047,7 @@ async function loadTaxiSurfaceFromOpenStreetMap(icao) {
   if(!/^[A-Z]{4}$/.test(code))throw new Error("Enter a valid 4-letter ICAO code.");
   // Airport lookup coordinates are a reliable search anchor. OSM aerodrome
   // boundaries are often missing/mis-tagged, so do not depend on an area query.
-  const airport=airports[code];
+  const airport=airportCoordinates[code];
   if(!airport||!Number.isFinite(Number(airport[0]))||!Number.isFinite(Number(airport[1])))throw new Error("No airport coordinates found for "+code+".");
   const lat=Number(airport[0]),lon=Number(airport[1]),radius=6500;
   const query=`[out:json][timeout:60];(way(around:${radius},${lat},${lon})["aeroway"~"^(runway|taxiway|taxilane|apron|holding_position|terminal|parking_position)$"];node(around:${radius},${lat},${lon})["aeroway"~"^(parking_position|gate|holding_position)$"];way(around:${radius},${lat},${lon})["parking"~"^(parking|parking_space)$"];relation(around:${radius},${lat},${lon})["aeroway"~"^(runway|taxiway|taxilane|apron|terminal|parking_position)$"];);out geom;`;
