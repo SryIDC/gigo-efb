@@ -367,7 +367,8 @@ async function loadEvents() {
 }
 $("eventsRefresh").onclick = loadEvents;
 $("eventsSearch").oninput = renderEvents;
-$("eventsType").onchange = renderEvents;\n$("eventsCountry").onchange = renderEvents;
+$("eventsType").onchange = renderEvents;
+$("eventsCountry").onchange = renderEvents;
 
 // ---------- weather ----------
 function weatherCard(label, icao, entry, span) {
