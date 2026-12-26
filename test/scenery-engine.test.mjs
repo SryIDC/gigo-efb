@@ -1,0 +1,13 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import fs from "node:fs";
+import os from "node:os";
+import path from "node:path";
+import { createRequire } from "node:module";
+const require=createRequire(import.meta.url);
+const {createSceneryEngine,normalizeAirport}=require("../electron/scenery-engine.cjs");
+const sample={icao:"KJFK",name:"Test airport",source:"test-fixture",taxiwayNodes:[{id:"A",lat:40.6,lon:-73.8},{id:"B",lat:40.61,lon:-73.81}],taxiwayEdges:[{from:"A",to:"B",name:"Alpha"}],runways:[{id:"04L",start:{lat:40.6,lon:-73.8},end:{lat:40.61,lon:-73.81}}],parking:[{name:"Stand 1",lat:40.6,lon:-73.8}]};
+test("normalizes airport and reports route graph coverage",()=>{const a=normalizeAirport(sample);assert.equal(a.icao,"KJFK");assert.equal(a.taxiwayEdges.length,1);assert.equal(a.coverage.hasTaxiNetwork,true)});
+test("rejects invalid ICAO",()=>{assert.throws(()=>normalizeAirport({...sample,icao:"BAD"}),/ICAO/)});
+test("cache saves, loads, imports and exports normalized airport data",()=>{const dir=fs.mkdtempSync(path.join(os.tmpdir(),"gigo-scenery-"));try{const engine=createSceneryEngine({userDataPath:dir});engine.save(sample);assert.equal(engine.load("KJFK").taxiwayNodes.length,2);const exported=path.join(dir,"export.json");engine.exportAirport("KJFK",exported);assert.equal(engine.importAirport(exported).icao,"KJFK")}finally{fs.rmSync(dir,{recursive:true,force:true})}});
+test("extract reports unavailable adapter honestly without inventing geometry",async()=>{const e=createSceneryEngine({userDataPath:os.tmpdir()});const r=await e.extract("KJFK");assert.equal(r.ok,false);assert.equal(r.state,"adapter-unavailable")});
