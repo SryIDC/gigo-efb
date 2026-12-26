@@ -333,7 +333,7 @@ function checkEventReminders() {
         item.notified[reminder.key] = true; changed = true;
       }
     }
-    if (now > start + 24 * 60 * 60 * 1000) { delete interestedEvents[id]; changed = true; }
+    if (now > start + 24 * 60 * 60 * 1000) { delete remindEvents[id]; changed = true; }
   }
   if (changed) saveInterested();
 }
