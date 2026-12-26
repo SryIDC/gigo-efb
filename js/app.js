@@ -631,13 +631,34 @@ $("calc").onclick = () => {
 renderPerfAircraft();
 
 // ---------- ATC scratchpad and logbook ----------
-const SCRATCH_KEY = "flightdeck.atc.scratchpad.v1";
+const SCRATCH_KEY = "flightdeck.atc.scratchpad.pages.v1";
+const SCRATCH_LEGACY_KEY = "flightdeck.atc.scratchpad.v1";
 let scratchCanvas, scratchCtx, scratchDpr = 1, scratchTool = "pen", scratchDrawing = false, scratchLast = null;
-let scratchUndoStack = [];
+let scratchUndoStack = [], scratchPages = [], scratchActivePage = 0;
+function scratchLoadPages() {
+  try { const saved=JSON.parse(localStorage.getItem(SCRATCH_KEY)||"null"); if(saved?.pages?.length){scratchPages=saved.pages;scratchActivePage=Math.max(0,Math.min(saved.active||0,scratchPages.length-1));return;} } catch {}
+  let legacy=""; try { legacy=localStorage.getItem(SCRATCH_LEGACY_KEY)||""; } catch {}
+  scratchPages=[{id:1,name:"Page 1",data:legacy}]; scratchActivePage=0; scratchPersistPages();
+}
+function scratchPersistPages() { try { localStorage.setItem(SCRATCH_KEY,JSON.stringify({pages:scratchPages,active:scratchActivePage})); } catch { const status=$("scratchSaved"); if(status)status.textContent="Storage full"; } }
 function scratchSave() {
-  if (!scratchCanvas) return;
-  try { localStorage.setItem(SCRATCH_KEY, scratchCanvas.toDataURL("image/png")); $("scratchSaved").textContent = "Saved locally"; }
-  catch { $("scratchSaved").textContent = "Autosave unavailable"; }
+  if(!scratchCanvas||!scratchPages.length)return;
+  try { scratchPages[scratchActivePage].data=scratchCanvas.toDataURL("image/png"); scratchPersistPages(); $("scratchSaved").textContent="All pages saved locally"; }
+  catch { $("scratchSaved").textContent="Autosave unavailable"; }
+}
+function scratchRenderPageTabs() {
+  const host=$("scratchPages"); if(!host)return; host.innerHTML="";
+  scratchPages.forEach((page,index)=>{const btn=document.createElement("button");btn.type="button";btn.className="btn small scratch-page-tab"+(index===scratchActivePage?" active":"");btn.textContent=page.name;btn.setAttribute("role","tab");btn.setAttribute("aria-selected",String(index===scratchActivePage));btn.onclick=()=>scratchSwitchPage(index);host.appendChild(btn);});
+}
+function scratchSwitchPage(index) {
+  if(index===scratchActivePage||index<0||index>=scratchPages.length)return;
+  scratchSave();scratchActivePage=index;scratchUndoStack=[];scratchRenderPageTabs();scratchClearCanvas();
+  scratchLoadImage(scratchPages[index].data,()=>$("scratchSaved").textContent="Page "+(index+1)+" loaded");
+}
+function scratchClearCanvas() {
+  if(!scratchCtx||!scratchCanvas)return;
+  scratchCtx.save();scratchCtx.setTransform(1,0,0,1,0,0);scratchCtx.globalCompositeOperation="source-over";scratchCtx.globalAlpha=1;
+  scratchCtx.clearRect(0,0,scratchCanvas.width,scratchCanvas.height);scratchCtx.fillStyle="#0b121b";scratchCtx.fillRect(0,0,scratchCanvas.width,scratchCanvas.height);scratchCtx.restore();
 }
 function scratchSnapshot() {
   if (!scratchCanvas) return;
@@ -661,9 +682,9 @@ function setupScratchpad() {
     scratchCtx.setTransform(dpr,0,0,dpr,0,0); scratchCtx.lineCap = "round"; scratchCtx.lineJoin = "round";
     scratchCtx.fillStyle = "#0b121b"; scratchCtx.fillRect(0,0,rect.width,rect.height);
     if (saved) scratchLoadImage(saved);
-    else { try { scratchLoadImage(localStorage.getItem(SCRATCH_KEY)); } catch {} }
+    else { scratchLoadImage(scratchPages[scratchActivePage]?.data); }
   };
-  resize(); window.addEventListener("resize", resize); if(window.ResizeObserver) new ResizeObserver(()=>resize()).observe(scratchCanvas.parentElement);
+  scratchLoadPages(); resize(); window.addEventListener("resize", resize); if(window.ResizeObserver) new ResizeObserver(()=>resize()).observe(scratchCanvas.parentElement);
   document.querySelectorAll("[data-scratch-tool]").forEach(btn => btn.addEventListener("click", () => {
     scratchTool = btn.dataset.scratchTool;
     document.querySelectorAll("[data-scratch-tool]").forEach(b => { const active=b===btn; b.classList.toggle("active",active); b.setAttribute("aria-pressed",String(active)); });
@@ -674,7 +695,7 @@ function setupScratchpad() {
   const finish = () => { if(!scratchDrawing)return; scratchDrawing=false; scratchLast=null; scratchCtx.globalAlpha=1; scratchCtx.globalCompositeOperation="source-over"; scratchSave(); };
   scratchCanvas.addEventListener("pointerdown",begin); scratchCanvas.addEventListener("pointermove",move); scratchCanvas.addEventListener("pointerup",finish); scratchCanvas.addEventListener("pointercancel",finish); scratchCanvas.addEventListener("pointerleave",e=>{if(!e.buttons)finish();});
   $("scratchUndo").onclick = () => { const prev=scratchUndoStack.pop(); if(prev) scratchLoadImage(prev,scratchSave); else toast("Nothing to undo."); };
-  $("scratchClear").onclick = () => { if(!confirm("Clear the entire ATC scratchpad?"))return; scratchSnapshot(); scratchCtx.globalCompositeOperation="source-over"; scratchCtx.fillStyle="#0b121b"; scratchCtx.fillRect(0,0,scratchCanvas.width,scratchCanvas.height); scratchSave(); };
+  $("scratchClear").onclick = () => { scratchSnapshot(); scratchClearCanvas(); scratchSave(); };\n  $("scratchAddPage").onclick = () => { scratchSave(); scratchPages.push({id:Date.now(),name:"Page "+(scratchPages.length+1),data:""}); scratchActivePage=scratchPages.length-1; scratchUndoStack=[]; scratchRenderPageTabs(); scratchClearCanvas(); scratchSave(); };\n  $("scratchDeletePage").onclick = () => { if(scratchPages.length<=1){scratchClearCanvas();scratchSave();return;} scratchPages.splice(scratchActivePage,1); scratchActivePage=Math.max(0,scratchActivePage-1); scratchUndoStack=[]; scratchRenderPageTabs(); scratchClearCanvas(); scratchLoadImage(scratchPages[scratchActivePage].data,scratchSave); };\n  scratchRenderPageTabs();
 }
 function renderRadio() { setupScratchpad(); }
 
