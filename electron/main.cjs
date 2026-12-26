@@ -84,7 +84,7 @@ ipcMain.handle("flightdeck:app-choose", async (_event, key) => {
   fs.writeFileSync(appPathFile, JSON.stringify({ ...readAppPaths(), [key]: result.filePaths[0] }), "utf8");
   return { ok: true };
 });
-ipcMain.handle("flightdeck:app-launch", async (_event, key) => {
+ipcMain.handle("flightdeck:custom-app-choose", async () => {\n  const result = await dialog.showOpenDialog({ title: "Choose custom app", properties: ["openFile"], filters: [{ name: "Apps and shortcuts", extensions: ["exe", "lnk", "bat", "cmd"] }] });\n  return result.canceled ? { cancelled: true } : { path: result.filePaths[0] };\n});\nipcMain.handle("flightdeck:custom-app-launch", async (_event, file) => {\n  if (typeof file !== "string" || !path.isAbsolute(file) || !fs.existsSync(file)) return { error: "Choose a valid app path first." };\n  if (!/\\.(exe|lnk|bat|cmd)$/i.test(file)) return { error: "Only executable files and Windows shortcuts can be launched." };\n  const error = await shell.openPath(file); return error ? { error } : { ok: true };\n});\nipcMain.handle("flightdeck:app-launch", async (_event, key) => {
   const file = companionPath(key);
   if (!file) return { error: "Choose the program first." };
   const error = await shell.openPath(file);
