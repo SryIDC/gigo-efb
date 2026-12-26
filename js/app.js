@@ -942,7 +942,18 @@ function renderIntelligence() {
 }
 const TAXI_SURFACE_KEY = "flightdeck.taxi.surface.geojson.v1";
 let taxiSurface = read(TAXI_SURFACE_KEY, null);
-let taxiMap=null,taxiMarker=null;
+let taxiMap=null,taxiMarker=null,taxiPlaneNode=null;
+function aircraftVisual(data){
+  const title=String(data?.aircraftTitle||efbPlan()?.aircraft||"").toUpperCase();
+  const engines=Number(data?.engineCount)||(/(A380|B747|B777|B787|A340|A330|A350|MD11|DC10)/.test(title)?4:/(A320|A321|A319|A220|B737|B757|B767|E190|E195|CRJ|ATR|DASH)/.test(title)?2:1);
+  const heavy=/(A380|B747|B777|B787|A340|A330|A350|MD11|DC10|C17|C5|AN124)/.test(title);
+  const small=/(C172|C152|DA40|DA62|SR22|TBM|PC12|KING AIR|BONANZA|PIPER)/.test(title);
+  return {title:title||"Aircraft",engines,size:heavy?1.5:small?.78:engines>=4?1.32:1,wing:heavy?36:small?20:engines>=4?32:27};
+}
+function makeTaxiPlane(data){
+  const v=aircraftVisual(data),svg='<svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" viewBox="0 0 64 64"><path d="M32 4 C35 5 37 11 38 20 L58 34 Q61 37 57 39 L38 33 L37 47 L45 54 L44 58 L32 54 L20 58 L19 54 L27 47 L26 33 L7 39 Q3 37 6 34 L26 20 C27 11 29 5 32 4Z" fill="#67e8f9" stroke="#071521" stroke-width="3" stroke-linejoin="round"/><path d="M32 12V49" stroke="#e8fbff" stroke-width="2" opacity=".75"/></svg>';
+  const node=document.createElement("div");node.className="taxi-aircraft-marker";node.title=v.title+" · "+v.engines+" engine(s)";node.innerHTML=svg;node.style.width=(34*v.size)+"px";node.style.height=(34*v.size)+"px";node.style.transform="rotate("+((Number(data?.headingTrue)||0))+"deg)";return node;
+}
 function taxiSurfaceLabel(feature) {
   const p=feature?.properties||{};
   return String(p.ref||p.local_ref||p.name||p.gate||p.taxiway||p.runway||p.label||"").trim();
@@ -990,7 +1001,7 @@ function renderTaxi() {
   stats.replaceChildren(...(d?[stat("Latitude",Number(d.latitude).toFixed(5)),stat("Longitude",Number(d.longitude).toFixed(5)),stat("Heading",nf((d.headingTrue+360)%360)+"°"),stat("Ground speed",nf(d.groundSpeedKt)+" kt"),stat("Ground state",d.onGround?"On surface":"Airborne")]:[stat("Position","Unavailable"),stat("Connection","Connect in Simulator link")]));
   if(!window.maplibregl){host.textContent="Map library unavailable. Check internet access or vendor map assets.";return;}
   if(!taxiMap){host.replaceChildren();taxiMap=new maplibregl.Map({container:host,style:"https://tiles.openfreemap.org/styles/dark",center:[80.17,13.08],zoom:10});taxiMap.addControl(new maplibregl.NavigationControl({showCompass:true}));taxiMap.on("error",()=>{const note=$("taxiNotice");if(note)note.textContent="Map tiles/style could not load. Verify internet access; live SimConnect position remains available in the data panel.";});taxiMap.on("load",drawTaxiSurface);}
-  if(d&&Number.isFinite(d.latitude)&&Number.isFinite(d.longitude)){const pos=[d.longitude,d.latitude];if(!taxiMarker){taxiMap.setCenter(pos);taxiMap.setZoom(13);taxiMarker=new maplibregl.Marker({color:"#5cd6e8"}).setLngLat(pos).addTo(taxiMap);}else taxiMarker.setLngLat(pos);}
+  if(d&&Number.isFinite(d.latitude)&&Number.isFinite(d.longitude)){const pos=[d.longitude,d.latitude];const plane=makeTaxiPlane(d);if(!taxiMarker){taxiMap.setCenter(pos);taxiMap.setZoom(13);taxiMarker=new maplibregl.Marker({element:plane,anchor:"center"}).setLngLat(pos).addTo(taxiMap);}else{taxiMarker.setLngLat(pos);taxiMarker.setRotation(Number(d.headingTrue)||0);taxiMarker.setRotationAlignment("map");taxiMarker.setElement(plane);}}
   drawTaxiSurface();
   setTimeout(()=>taxiMap?.resize(),80);
 }
