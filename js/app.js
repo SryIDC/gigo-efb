@@ -1128,7 +1128,7 @@ function buildTaxiRoute(){
   // Match the actual OSM surface features by their mapped designators.
   // OSM contributors use ref/local_ref/name and occasionally only a name like
   // "Taxiway R"; normalize these consistently, without inventing connector lines.
-  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\s*/,"").replace(/[^A-Z0-9]/g,"");
+  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*/,"").replace(/[^A-Z0-9]/g,"");
   const routeFeatures=features.filter(f=>{
     const kind=String(f.properties?.aeroway||"").toLowerCase();
     return ["taxiway","taxilane","runway"].includes(kind)&&["LineString","MultiLineString","Polygon","MultiPolygon"].includes(f.geometry?.type);
@@ -1155,7 +1155,7 @@ function buildTaxiRoute(){
   for(const token of tokens){
     const found=routeFeatures.filter(f=>{
       const kind=String(f.properties?.aeroway||"").toLowerCase();
-      const runwayToken=/^(?:RWY|RUNWAY)\\s*/i.test(token)||/^\\d{2}[LRC]?\\/?\\d{2}[LRC]?$/i.test(token);
+      const runwayToken=/^(?:RWY|RUNWAY)\s*/i.test(token)||/^\d{2}[LRC]?\/?\d{2}[LRC]?$/i.test(token);
       return (runwayToken?kind==="runway":kind==="taxiway"||kind==="taxilane")&&hasToken(f,token);
     });
     if(found.length)matched.push(...found);else missing.push(token);
