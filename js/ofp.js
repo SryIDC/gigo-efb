@@ -84,7 +84,8 @@ export function parseOfp(data) {
     arrives: toDate(times.sched_in || times.est_in),
     enrouteSec: toSeconds(times.est_time_enroute),
     blockSec: toSeconds(times.est_block || times.sched_block),
-    generated: toDate(params.time_generated),\n    performance: parseTLR(data.TLR || data.tlr, origin.runway, text(params.units)),
+    generated: toDate(params.time_generated),
+    performance: parseTLR(data.TLR || data.tlr, origin.runway, text(params.units)),
     metar: { origin: text(data.origin.metar || weather.orig_metar), destination: text(data.destination.metar || weather.dest_metar) },
     fixes: fixes.map(f => ({
       ident: text(f.ident), airway: text(f.via_airway), altitudeFt: number(f.altitude_feet),
