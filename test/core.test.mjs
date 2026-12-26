@@ -143,9 +143,11 @@ test("SimConnect bridge reads telemetry, ignores stale sessions and disconnects 
   const bridge = createSimBridge(() => {}, async () => sc);
   await Promise.all([bridge.connect(), bridge.connect()]);
   assert.equal(handles.length, 1);
-  const numbers = [47.4, 8.5, 34000, 270, 450, 280, -500];
+  const numbers = [47.4, 8.5, 41000, 39000, 39000, 270, 450, 280, -500];
   handles[0].emit("simObjectData", { requestID: 1, data: { readFloat64: () => numbers.shift(), readInt32: () => 0, readString32: () => "SWR1", readString256: () => "Microsoft Airbus A320" } });
-  assert.equal(bridge.status().data.altitudeFt, 34000);
+  assert.equal(bridge.status().data.altitudeFt, 41000);
+  assert.equal(bridge.status().data.indicatedAltitudeFt, 39000);
+  assert.equal(bridge.status().data.pressureAltitudeFt, 39000);
   assert.equal(bridge.status().data.callsign, "SWR1");
   assert.equal(bridge.disconnect().message, "Disconnected.");
   assert.equal(bridge.status().data, null);
