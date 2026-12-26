@@ -1044,16 +1044,50 @@ function validTaxiSurface(data) {
 async function loadTaxiSurfaceFromOpenStreetMap(icao) {
   const code=String(icao||"").trim().toUpperCase();
   if(!/^[A-Z]{4}$/.test(code))throw new Error("Enter a valid 4-letter ICAO code.");
-  const query=`[out:json][timeout:50];(area["icao"="${code}"]["aeroway"="aerodrome"];area["ref"="${code}"]["aeroway"="aerodrome"];)->.apt;(way(area.apt)["aeroway"~"^(runway|taxiway|taxilane|apron|holding_position|terminal|parking_position)$"];node(area.apt)["aeroway"~"^(parking_position|gate|holding_position)$"];way(area.apt)["parking"~"^(parking|parking_space)$"];relation(area.apt)["aeroway"~"^(runway|taxiway|taxilane|apron|terminal|parking_position)$"];);out geom;`;
-  const result=window.flightdeckBuildInfo?.osmSurface?await window.flightdeckBuildInfo.osmSurface(query):await (async()=>{const response=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8","Accept":"application/json"},body:new URLSearchParams({data:query})});if(!response.ok)throw new Error("Overpass HTTP "+response.status+"; desktop build enables identified API requests.");return response.json();})();
-  const features=[];
-  for(const el of result.elements||[]){const tags=el.tags||{},p={...tags,osm_id:el.id,osm_type:el.type,featureType:tags.aeroway||"surface"};p.display_label=String(tags.ref||tags.local_ref||tags.name||tags.gate||tags.label||"").trim();
-    if(el.type==="way"&&el.geometry?.length>1){const coords=el.geometry.map(pt=>[pt.lon,pt.lat]);const kind=String(tags.aeroway||"");if((["apron","runway","terminal","parking_position"].includes(kind)||tags.parking)&&coords.length>=4&&coords[0][0]===coords.at(-1)[0]&&coords[0][1]===coords.at(-1)[1])features.push({type:"Feature",properties:{...p,feature_class:tags.parking?"parking-area":kind},geometry:{type:"Polygon",coordinates:[coords]}});else features.push({type:"Feature",properties:{...p,feature_class:tags.parking?"parking-area":kind},geometry:{type:"LineString",coordinates:coords}});}
-    else if(el.type==="node"&&Number.isFinite(el.lon)&&Number.isFinite(el.lat))features.push({type:"Feature",properties:p,geometry:{type:"Point",coordinates:[el.lon,el.lat]}});
-    else if(el.type==="relation")for(const member of el.members||[])if(member.type==="way"&&member.geometry?.length>1)features.push({type:"Feature",properties:{...p,relation_id:el.id},geometry:{type:"LineString",coordinates:member.geometry.map(pt=>[pt.lon,pt.lat])}});
+  // Airport lookup coordinates are a reliable search anchor. OSM aerodrome
+  // boundaries are often missing/mis-tagged, so do not depend on an area query.
+  const airport=airports[code];
+  if(!airport||!Number.isFinite(Number(airport[0]))||!Number.isFinite(Number(airport[1])))throw new Error("No airport coordinates found for "+code+".");
+  const lat=Number(airport[0]),lon=Number(airport[1]),radius=6500;
+  const query=`[out:json][timeout:60];(way(around:${radius},${lat},${lon})["aeroway"~"^(runway|taxiway|taxilane|apron|holding_position|terminal|parking_position)$"];node(around:${radius},${lat},${lon})["aeroway"~"^(parking_position|gate|holding_position)$"];way(around:${radius},${lat},${lon})["parking"~"^(parking|parking_space)$"];relation(around:${radius},${lat},${lon})["aeroway"~"^(runway|taxiway|taxilane|apron|terminal|parking_position)$"];);out geom;`;
+  let result;
+  if(window.flightdeckBuildInfo?.osmSurface) result=await window.flightdeckBuildInfo.osmSurface(query);
+  else {
+    const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter"];
+    let lastError;
+    for(const endpoint of endpoints)try{
+      const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8","Accept":"application/json"},body:new URLSearchParams({data:query})});
+      if(!response.ok)throw new Error("Overpass HTTP "+response.status);
+      result=await response.json();break;
+    }catch(error){lastError=error;}
+    if(!result)throw lastError||new Error("Airport surface data service unavailable.");
   }
-  if(!features.length)throw new Error("No mapped surface features for "+code+". OSM aerodrome boundaries or surface data may be incomplete.");
-  return {airport:code,source:"OpenStreetMap",sourceTimestamp:result.osm3s?.timestamp_osm_base||null,geojson:{type:"FeatureCollection",features}};
+  const features=[];
+  for(const el of result.elements||[]){
+    const tags=el.tags||{},kind=String(tags.aeroway||"").toLowerCase();
+    const p={...tags,osm_id:el.id,osm_type:el.type,featureType:kind||"surface"};
+    p.display_label=String(tags.ref||tags.local_ref||tags.name||tags.gate||tags.label||"").trim();
+    if(el.type==="way"&&el.geometry?.length>1){
+      const coords=el.geometry.map(pt=>[pt.lon,pt.lat]);
+      const closed=coords.length>=4&&coords[0][0]===coords.at(-1)[0]&&coords[0][1]===coords.at(-1)[1];
+      // Keep taxiway/runway polygons as polygons so surface highlighting and
+      // edges remain faithful to mapped pavement geometry.
+      const polygonKinds=["apron","runway","taxiway","taxilane","terminal","parking_position"];
+      const polygon=closed&&(polygonKinds.includes(kind)||tags.parking);
+      features.push({type:"Feature",properties:{...p,feature_class:tags.parking?"parking-area":kind},geometry:polygon?{type:"Polygon",coordinates:[coords]}:{type:"LineString",coordinates:coords}});
+    }else if(el.type==="node"&&Number.isFinite(el.lon)&&Number.isFinite(el.lat)){
+      features.push({type:"Feature",properties:p,geometry:{type:"Point",coordinates:[el.lon,el.lat]}});
+    }else if(el.type==="relation"){
+      for(const member of el.members||[])if(member.type==="way"&&member.geometry?.length>1){
+        const coords=member.geometry.map(pt=>[pt.lon,pt.lat]);const closed=coords.length>=4&&coords[0][0]===coords.at(-1)[0]&&coords[0][1]===coords.at(-1)[1];
+        features.push({type:"Feature",properties:{...p,member_id:member.ref,relation_id:el.id},geometry:closed?{type:"Polygon",coordinates:[coords]}:{type:"LineString",coordinates:coords}});
+      }
+    }
+  }
+  // Deduplicate ways returned both directly and as relation members.
+  const unique=[...new Map(features.map(f=>[f.properties?.osm_id||f.properties?.member_id||f.properties?.relation_id||JSON.stringify(f.geometry),f])).values()];
+  if(!unique.length)throw new Error("No mapped airport surface features found within 6.5 km of "+code+". OSM airport surface coverage may be incomplete.");
+  return {airport:code,source:"OpenStreetMap",sourceTimestamp:result.osm3s?.timestamp_osm_base||null,geojson:{type:"FeatureCollection",features:unique}};
 }
 let taxiRouteGeoJSON={type:"FeatureCollection",features:[]};
 function routeTokens(value){return String(value||"").toUpperCase().split(/[\s,;→>\-]+/).map(s=>s.trim()).filter(Boolean).map(s=>s.replace(/^(TAXIWAY|TWY|RUNWAY|RWY)\s+/,""));}
