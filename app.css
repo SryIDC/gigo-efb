@@ -314,3 +314,15 @@ code,.mono{font-variant-numeric:tabular-nums}
 #page-taxi .taxi-hud-grid strong{display:block;color:#e9f7ff;font-size:clamp(15px,2vw,22px);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;font-variant-numeric:tabular-nums}
 #page-taxi .taxi-hud-card p{margin:10px 0 0;font-size:10px}
 @media(max-width:700px){#page-taxi .taxi-hud-grid{grid-template-columns:repeat(2,minmax(0,1fr))}}
+
+/* ATC freehand scratchpad */
+.scratch-toolbar{display:flex;align-items:center;flex-wrap:wrap;gap:8px;margin:14px 0 12px}
+.scratch-toolbar .scratch-tool.active{border-color:rgba(69,229,208,.7);background:rgba(69,229,208,.13);color:#65f0dc;box-shadow:0 0 0 1px rgba(69,229,208,.12) inset}
+.scratch-toolbar .scratch-color,.scratch-toolbar .scratch-size{display:flex;align-items:center;gap:8px;padding:7px 10px;border:1px solid var(--border);border-radius:10px;color:var(--muted);font-size:12px;background:var(--panel)}
+.scratch-toolbar input[type=color]{width:28px;height:26px;padding:0;border:0;background:transparent;cursor:pointer}
+.scratch-toolbar input[type=range]{width:95px;accent-color:#45e5d0}
+.scratch-toolbar .spacer{flex:1}
+.scratch-canvas-wrap{height:min(62vh,640px);min-height:300px;overflow:hidden;border:1px solid rgba(69,229,208,.25);border-radius:14px;background:#0b121b;box-shadow:inset 0 0 35px rgba(0,0,0,.22)}
+#scratchCanvas{display:block;width:100%;height:100%;background:#0b121b;touch-action:none;cursor:crosshair}
+.scratch-foot{margin:10px 2px 0;font-size:11px}
+@media(max-width:700px){.scratch-canvas-wrap{height:55vh;min-height:260px}.scratch-toolbar .spacer{display:none}}
