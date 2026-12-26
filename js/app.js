@@ -433,14 +433,36 @@ $("resetChecks").onclick = () => {
 };
 $("exportChecks").onclick = () => download("flightdeck-checklist.json", { custom: db.custom, checks: db.checks });
 
-// ---------- performance ----------
+// ---------- aircraft-specific performance ----------
+const PERF_AIRCRAFT = new Map([["A148","Antonov An-148"],["A225","Antonov An-225"],["BCS1","Airbus A220-100"],["BCS3","Airbus A220-300"],["A306","Airbus A300B4-600"],["A3ST","Airbus A300F4-608ST"],["A30B","Airbus A300B4-200"],["A30F","Airbus A300F4-600R"],["A310","Airbus A310-304"],["A318","Airbus A318-100"],["A319","Airbus A319-100"],["A320","Airbus A320-200"],["A20N","Airbus A320-200N"],["A321","Airbus A321-200"],["A21N","Airbus A321-200N"],["A332","Airbus A330-200"],["A333","Airbus A330-300"],["A338","Airbus A330-800"],["AT72","ATR 72-201"],["AT73","ATR 72-211"],["AT75","ATR 72-500"],["AT76","ATR 72-600"],["B190","Beechcraft 1900D"],["B350","King Air 350"],["B461","BAe 146-100"],["B462","BAe 146-200"],["B463","BAe 146-300"],["B703","Boeing 707-320C"],["B712","Boeing 717-200"],["B721","Boeing 727-100"],["B722","Boeing 727-200"],["R722","Boeing 727-200 Super 27"],["B732","Boeing 737-200"],["B733","Boeing 737-300"],["B734","Boeing 737-400"],["B735","Boeing 737-500"],["B736","Boeing 737-600"],["B737","Boeing 737-700"],["BBJ1","Boeing 737 BBJ"],["B37M","Boeing 737 MAX 7"],["B738","Boeing 737-800"],["BBJ2","Boeing 737 BBJ2"],["B38M","Boeing 737 MAX 8"],["B739","Boeing 737-900"],["BBJ3","Boeing 737 BBJ3"],["B39M","Boeing 737 MAX 9"],["B741","Boeing 747-100B"],["B742","Boeing 747-200B"],["B744","Boeing 747-400"],["B74F","Boeing 747-400F"],["B748","Boeing 747-8"],["B48F","Boeing 747-8F"],["B752","Boeing 757-200"],["B75F","Boeing 757-200PF"],["B753","Boeing 757-300"],["B762","Boeing 767-200ER"],["B763","Boeing 767-300ER"],["B764","Boeing 767-400ER"],["B772","Boeing 777-200ER"],["B77F","Boeing 777-F"],["B77L","Boeing 777-200LR"],["B77W","Boeing 777-300ER"],["B788","Boeing 787-8"],["B789","Boeing 787-9"],["B78X","Boeing 787-10"],["BE9L","King Air C90B"],["BE20","King Air 200"],["BE24","Beechcraft C24R"],["BE36","Beechcraft Bonanza A36"],["BT36","Beechcraft Bonanza A36TC"]]);
+const PERF_PROFILE_STATUS = new Map(); // Only add profiles after source review and validation.
+function renderPerfAircraft() {
+  const code = $("perfAircraft").value;
+  const label = PERF_AIRCRAFT.get(code);
+  $("perfAircraftInfo").replaceChildren(label ? stat("Selected aircraft", label) : stat("Aircraft", "Select a type"));
+  const profile = PERF_PROFILE_STATUS.get(code);
+  $("perfDataState").textContent = profile?.validated ? "Validated profile" : "No validated data";
+  $("perfDataState").className = `chip${profile?.validated ? " ok" : " warn"}`;
+  $("perfOut").replaceChildren();
+}
+$("perfAircraft").addEventListener("change", renderPerfAircraft);
 $("calc").onclick = () => {
-  const [mass, runway, elev, temp, head, surface] = ["mass", "rwy", "elev", "temp", "head", "surface"].map(id => Number($(id).value));
-  if (!(mass > 0 && runway > 0)) return toast("Mass and runway length must be above zero.");
-  const estimate = 1600 * Math.sqrt(mass / 70000) * Math.max(0.9, 1 + (elev / 1000) * 0.07 + (temp - 15) * 0.012) * Math.max(0.65, 1 - head * 0.012) * surface;
-  $("perfOut").replaceChildren(stat("Estimated distance", `${nf(estimate)} m`), stat("Runway", `${nf(runway)} m`), stat("Margin", `${nf(runway - estimate)} m`));
+  const code = $("perfAircraft").value;
+  const profile = PERF_PROFILE_STATUS.get(code);
+  const mass = Number($("mass").value), runway = Number($("rwy").value);
+  if (!code) return toast("Select an aircraft type first.");
+  if (!(mass > 0 && runway > 0)) return toast("Enter a valid mass and runway length.");
+  if (!profile?.validated || !profile?.takeoffModel) {
+    $("perfOut").replaceChildren(stat("Result", "Unavailable — no validated performance profile for this aircraft."), stat("Next step", "Import matching aircraft performance data or add a reviewed AFM/POH profile."));
+    return;
+  }
+  // Calculation models must be aircraft-specific and validated before registration.
+  const result = profile.takeoffModel({ massKg: mass, runwayM: runway, elevationFt: Number($("elev").value), oatC: Number($("temp").value), headwindKt: Number($("head").value), surface: $("surface").value });
+  if (!result || !Number.isFinite(result.requiredDistanceM)) return toast("The aircraft performance model returned invalid data.");
+  $("perfOut").replaceChildren(stat("Required distance", `${nf(result.requiredDistanceM)} m`), stat("Runway", `${nf(runway)} m`), stat("Margin", `${nf(runway - result.requiredDistanceM)} m`));
   ready.auto("perf");
 };
+renderPerfAircraft();
 
 // ---------- ATC notes and logbook ----------
 const keywords = /\b(cleared|climb|descend|maintain|turn|contact|hold|direct|expect|squawk|line up|take ?off|land|speed|heading|altitude)\b/i;
