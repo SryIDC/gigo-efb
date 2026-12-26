@@ -292,3 +292,6 @@ code,.mono{font-variant-numeric:tabular-nums}
 #page-taxi .taxi-draw-route{position:absolute;right:7px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:32px;height:32px;border:1px solid var(--line-2);border-radius:9px;background:var(--surface-2);color:var(--accent);cursor:pointer;transition:background .15s,border-color .15s}
 #page-taxi .taxi-draw-route:hover{background:#27394b;border-color:var(--accent)}
 #page-taxi .taxi-draw-route svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8;stroke-linecap:round;stroke-linejoin:round}
+
+/* Distinct airport pavement palette: runway, apron, stand area never blend */
+#page-taxi .taxi-map{background:#080e15}
