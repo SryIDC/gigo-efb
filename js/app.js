@@ -446,7 +446,7 @@ const airports = () => ofp ? [["Departure", ofp.origin.icao], ["Arrival", ofp.de
 let lookup = "";
 function renderWeather() {
   const list = airports();
-  const none = () => h("article", { className: "card" }, empty("Set a flight or import from SimBrief to see its weather."));
+  const none = () => h("article", { className: "card" }, empty("Import a SimBrief OFP to populate flight weather, or search an airport ICAO above for a standalone report."));
   $("wxFlight").replaceChildren(...(list.length ? list.map(([label, c]) => weatherCard(label, c, wx.get(c), "span-12")) : [none()]));
   $("overviewWx").replaceChildren(...(list.length ? list.map(([label, c]) => weatherCard(label, c, wx.get(c), "span-4")) : [none()]));
   $("wxLookup").replaceChildren(...(lookup ? [weatherCard("Lookup", lookup, wx.get(lookup), "span-12")] : []));
