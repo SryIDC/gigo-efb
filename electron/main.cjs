@@ -141,6 +141,27 @@ ipcMain.handle("flightdeck:simconnect-status", () => simBridge.status());
 ipcMain.handle("flightdeck:simconnect-connect", () => simBridge.connect());
 ipcMain.handle("flightdeck:simconnect-disconnect", () => simBridge.disconnect());
 
+// Auto-connect at EFB launch and retry while MSFS is starting/loading.
+let simAutoConnect = true;
+let simRetryTimer = null;
+function scheduleSimConnectRetry(delay = 8000) {
+  if (!simAutoConnect || simRetryTimer) return;
+  simRetryTimer = setTimeout(async () => {
+    simRetryTimer = null;
+    const state = simBridge.status();
+    if (state.connected || state.state === "connecting") return;
+    await simBridge.connect();
+    if (!simBridge.status().connected) scheduleSimConnectRetry(12000);
+  }, delay);
+}
+app.whenReady().then(() => scheduleSimConnectRetry(2500));
+ipcMain.handle("flightdeck:simconnect-auto", (_event, enabled) => {
+  simAutoConnect = enabled !== false;
+  if (!simAutoConnect && simRetryTimer) { clearTimeout(simRetryTimer); simRetryTimer = null; }
+  if (simAutoConnect && !simBridge.status().connected) scheduleSimConnectRetry(1000);
+  return { enabled: simAutoConnect };
+});
+
 // Navigraph Simlink is a separate app; only report whether its process is running.
 ipcMain.handle("flightdeck:simlink-status", () => new Promise(resolve => {
   if (process.platform !== "win32") return resolve({ running: false });
