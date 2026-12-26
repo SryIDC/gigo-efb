@@ -298,37 +298,33 @@ function toggleEventInterest(event, button) {
 }
 function checkEventReminders() {
   const now = Date.now(); let changed = false;
+  const reminders = [{ key: "2h", ms: 2 * 60 * 60 * 1000, label: "2 hours" }, { key: "1h", ms: 60 * 60 * 1000, label: "1 hour" }, { key: "30m", ms: 30 * 60 * 1000, label: "30 minutes" }];
   for (const [id, item] of Object.entries(interestedEvents)) {
-    const start = new Date(item.start_time).getTime(), trigger = start - 2 * 60 * 60 * 1000;
-    if (!item.notified && Number.isFinite(start) && now >= trigger && now < start) {
-      if ("Notification" in window && Notification.permission === "granted") {
-        try { new Notification("VATSIM event in 2 hours", { body: item.name + " starts at " + eventDate(item.start_time), tag: "vatsim-event-" + id }); } catch {}
-      } else toast("Reminder: " + item.name + " starts in 2 hours. Enable desktop notifications for pop-ups.");
-      item.notified = true; changed = true;
+    const start = new Date(item.start_time).getTime();
+    if (!Number.isFinite(start)) continue;
+    if (!item.notified || typeof item.notified !== "object") item.notified = {};
+    for (const reminder of reminders) {
+      const trigger = start - reminder.ms;
+      if (!item.notified[reminder.key] && now >= trigger && now < start) {
+        const title = "VATSIM event in " + reminder.label;
+        const body = item.name + " starts at " + eventDate(item.start_time);
+        if ("Notification" in window && Notification.permission === "granted") {
+          try { new Notification(title, { body, tag: "vatsim-event-" + id + "-" + reminder.key }); } catch {}
+        } else toast("Reminder: " + item.name + " starts in " + reminder.label + ". Enable desktop notifications for pop-ups.");
+        item.notified[reminder.key] = true; changed = true;
+      }
     }
-    if (Number.isFinite(start) && now > start + 24 * 60 * 60 * 1000) { delete interestedEvents[id]; changed = true; }
+    if (now > start + 24 * 60 * 60 * 1000) { delete interestedEvents[id]; changed = true; }
   }
   if (changed) saveInterested();
 }
 const eventDate = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "Time not available" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"; };
-function eventOrigins(event) {
-  const values = [event.country, event.country_name, event.origin, event.origin_country, event.region,
-    ...(event.organisers || []).flatMap(o => [o.country, o.country_name, o.region]),
-    ...(event.airports || []).flatMap(a => [a.country, a.country_name, a.region])];
-  return [...new Set(values.filter(v => typeof v === "string" && v.trim()).map(v => v.trim()))];
-}
-function populateEventCountries() {
-  const input = $("eventsCountry"), selected = input.value;
-  const countries = [...new Set(networkEvents.flatMap(eventOrigins))].sort((a,b) => a.localeCompare(b));
-  $("eventsCountryOptions").replaceChildren(h("option", { value: "All countries / origins" }), ...countries.map(country => h("option", { value: country })));
-  input.value = countries.includes(selected) ? selected : "";
-}
 function renderEvents() {
-  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value, countryText = $("eventsCountry").value.trim(), country = countryText === "All countries / origins" ? "" : countryText;
+  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value;
   const filtered = networkEvents.filter(event => {
     const airports = (event.airports || []).map(a => a.icao).join(" ");
     const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" ")).join(" ");
-    return (!type || event.type === type) && (!country || eventOrigins(event).includes(country)) && [event.name,event.type,event.short_description,event.description,airports,organizers,...eventOrigins(event)].join(" ").toLowerCase().includes(query);
+    return (!type || event.type === type) && [event.name,event.type,event.short_description,event.description,airports,organizers].join(" ").toLowerCase().includes(query);
   });
   $("eventsGrid").replaceChildren(...filtered.map(event => {
     const airports = (event.airports || []).map(a => a.icao).filter(Boolean).join(" · ");
@@ -368,7 +364,6 @@ async function loadEvents() {
 $("eventsRefresh").onclick = loadEvents;
 $("eventsSearch").oninput = renderEvents;
 $("eventsType").onchange = renderEvents;
-$("eventsCountry").oninput = renderEvents;
 
 // ---------- weather ----------
 function weatherCard(label, icao, entry, span) {
