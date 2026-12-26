@@ -7,6 +7,7 @@ contextBridge.exposeInMainWorld("flightdeckBuildInfo", {
   installUpdate: () => ipcRenderer.invoke("flightdeck:update-install"),
   vatsim: params => ipcRenderer.invoke("flightdeck:vatsim", params),
   weather: params => ipcRenderer.invoke("flightdeck:weather", params),
+  events: () => ipcRenderer.invoke("flightdeck:events"),
   simbrief: params => ipcRenderer.invoke("flightdeck:simbrief", params),
   vatsimAccount: () => ipcRenderer.invoke("flightdeck:vatsim-account"),
   vatsimLogin: () => ipcRenderer.invoke("flightdeck:vatsim-login"),
