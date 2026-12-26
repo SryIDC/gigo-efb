@@ -32,11 +32,14 @@ const defaultPrefs = { accent: "#5cd6e8", compact: false, reduceMotion: false, c
 let prefs = { ...defaultPrefs, ...read(KEYS.prefs, {}) };
 // Colours saved by the previous version map to the new palette.
 prefs.accent = { "#70d4e4": "#5cd6e8", "#78aaff": "#74a9ff", "#70d7a3": "#5fd6a0", "#f4bd70": "#f5bd62" }[prefs.accent] || prefs.accent;
-const db = { history: [], checks: {}, radio: [], profile: {}, custom: [], ...read(KEYS.tools, {}) };
-let flight = { ...emptyFlight(), ...db.flight };
+const db = { history: [], checks: {}, radio: [], profile: {}, custom: {}, ...read(KEYS.tools, {}) };
+// Flight/airport information is session-only unless freshly imported or searched.
+// Preserve user preferences, checklist progress, history and custom tools, but discard stale flight fields.
+delete db.flight;
+let flight = emptyFlight();
 let ofp = null, rawOfp = null;
 const wx = new Map();
-const save = () => write(KEYS.tools, { ...db, flight });
+const save = () => write(KEYS.tools, { ...db, flight: emptyFlight() });
 
 let toastTimer;
 function toast(message) {
@@ -921,14 +924,10 @@ $("resetAll").onclick = () => {
 for (const input of document.querySelectorAll("input.icao")) input.addEventListener("input", () => (input.value = input.value.toUpperCase()));
 $("sbId").value = readText(KEYS.pilot) || readText(KEYS.user);
 $("staticId").value = readText(KEYS.static);
-try {
-  const stored = read(KEYS.ofp, null);
-  // Only restore flight-specific dashboard data when a real imported OFP exists.
-  if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; flight = { dep:p.origin.icao, arr:p.destination.icao, altn:p.alternate.icao, callsign:p.callsign, aircraft:p.aircraft, cruise:p.cruiseFt ?? "", route:p.route }; } }
-} catch { clearOfp(); }
-// Do not revive stale manually-entered or previously cached flight fields on startup.
-// The dashboard remains blank until the user imports an OFP or explicitly enters a new flight.
-if (!ofp) flight = emptyFlight();
+// Do not restore previous-session flight plans. The app starts blank every launch;
+// users must explicitly import a fresh SimBrief OFP or perform an airport lookup.
+try { localStorage.removeItem(KEYS.ofp); } catch {}
+flight = emptyFlight(); ofp = rawOfp = null;
 applyPrefs(); setInterval(tick, 1000);
 setInterval(checkEventReminders, 30000);
 checkEventReminders();
@@ -962,7 +961,9 @@ function renderIntelligence() {
   const weather=[]; for(const [label,icao] of airports()){const record=wx.get(icao);const report=record?.data?.metar;const decoded=report?decodeMetar(report):null;weather.push(h("div",{className:"item"},h("span",{},h("b",{},label+" · "+icao),h("small",{className:"muted"},report||record?.error||"Weather not loaded yet. Open Weather to refresh.")),h("span",{className:"chip "+(decoded?.category||"warn")},decoded?.category||"N/A")));} $("intelWeather").replaceChildren(...weather);
 }
 const TAXI_SURFACE_KEY = "flightdeck.taxi.surface.geojson.v1";
-let taxiSurface = read(TAXI_SURFACE_KEY, null);
+// Airport surface datasets are deliberately not cached across app launches.
+try { localStorage.removeItem(TAXI_SURFACE_KEY); } catch {}
+let taxiSurface = null;
 let taxiMap=null,taxiMarker=null,taxiPlaneNode=null,taxiSurfaceBounds=null;
 let taxiFollowAircraft=true,taxiTrackUp=false,taxiNightTheme=false;
 function aircraftVisual(data){
