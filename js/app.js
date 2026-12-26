@@ -116,6 +116,7 @@ function renderFlight() {
     photoPanel.append(photoTitle, photoLink);
     hero.push(photoPanel);
   }
+  disposeRouteMaps();
   $("hero").replaceChildren(...hero);
   $("routeMap").replaceChildren(routeMap());
   $("chartMap").replaceChildren(routeMap());
@@ -126,6 +127,8 @@ function plannedPoints() {
   return (ofp ? [{ ...ofp.origin, ident: ofp.origin.icao }, ...ofp.fixes, { ...ofp.destination, ident: ofp.destination.icao }] : [])
     .filter(p => p.lat !== null && p.lon !== null);
 }
+const routeMapInstances = new Set();
+function disposeRouteMaps() { for (const map of routeMapInstances) { try { map.remove(); } catch {} } routeMapInstances.clear(); }
 function routeMap() {
   const points = plannedPoints();
   if (points.length < 2) return empty("Import a SimBrief OFP to display your route on the OpenMapTiles / OpenStreetMap map.");
@@ -138,9 +141,10 @@ function routeMap() {
     const coords = points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon)).map(p => [p.lon, p.lat]);
     if (coords.length < 2) { mapNode.textContent = "Route coordinates are unavailable."; return; }
     const map = new maplibregl.Map({
-      container: mapNode, style: "https://tiles.openfreemap.org/styles/dark",
+      container: mapNode, style: "https://tiles.openfreemap.org/styles/dark", maxTileCacheSize: 48, fadeDuration: 0,
       center: coords[0], zoom: 3, attributionControl: { compact: true }
     });
+    routeMapInstances.add(map);
     map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
     map.on("load", () => {
       map.addSource("simbrief-route", { type: "geojson", data: {
@@ -732,7 +736,7 @@ function setupSimLink() {
   $("simDisconnect").onclick = async () => renderSim(await desktop.simConnectDisconnect());
   $("overviewSimConnect").onclick = async () => renderSim(await desktop.simConnectConnect());
   $("overviewSimDetails").onclick = () => { location.hash="#sim"; };
-  setInterval(() => { if (!$("page-sim").hidden) refreshSimlink(); }, 5000);
+  setInterval(() => { if (!$("page-sim").hidden && !document.hidden) refreshSimlink(); }, 15000);
   window.addEventListener("hashchange", () => { if (location.hash === "#sim") refreshSimlink(); });
   refreshSimlink();
 }
