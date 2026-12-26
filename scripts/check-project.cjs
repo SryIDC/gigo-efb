@@ -24,6 +24,19 @@ for (const file of scripts) {
 for (const htmlFile of ["index.html", "radar.html", "auth.html", "account-settings.html"]) {
   const html = fs.readFileSync(htmlFile, "utf8");
   const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
+  // Structural validation: navigation targets, duplicate IDs and local asset references.
+  if (htmlFile === "index.html") {
+    const pageIds = new Set([...html.matchAll(/<section\\b[^>]*\\bid=["']page-([^"']+)["']/gi)].map(m => m[1]));
+    const navTargets = [...html.matchAll(/<button\\b[^>]*\\bdata-page=["']([^"']+)["']/gi)].map(m => m[1]);
+    const missingPages = [...new Set(navTargets.filter(target => !pageIds.has(target)))];
+    if (missingPages.length) throw new Error(`index.html: navigation points to missing pages: ${missingPages.join(", ")}`);
+    const ids = [...html.matchAll(/\\bid=["']([^"']+)["']/gi)].map(m => m[1]);
+    const duplicates = ids.filter((id, i) => ids.indexOf(id) !== i);
+    if (duplicates.length) throw new Error(`index.html: duplicate HTML IDs: ${[...new Set(duplicates)].join(", ")}`);
+  }
+  const localAssets = [...html.matchAll(/(?:src|href)=["']([^"']+)["']/gi)].map(m => m[1]).filter(url => !/^(?:https?:|data:|#|mailto:|javascript:)/i.test(url));
+  const missingAssets = localAssets.filter(url => !fs.existsSync(url.split(/[?#]/)[0]));
+  if (missingAssets.length) throw new Error(`${htmlFile}: missing referenced assets: ${[...new Set(missingAssets)].join(", ")}`);
   let match;
   let scriptIndex = 0;
   while ((match = scriptTag.exec(html))) {
