@@ -951,6 +951,28 @@ function validTaxiSurface(data) {
   if(!data||data.type!=="FeatureCollection"||!Array.isArray(data.features))return false;
   return data.features.every(f=>f&&f.type==="Feature"&&f.geometry&&["LineString","MultiLineString","Polygon","MultiPolygon","Point"].includes(f.geometry.type));
 }
+async function loadTaxiSurfaceFromOpenStreetMap(icao) {
+  const code=String(icao||"").trim().toUpperCase();
+  if(!/^[A-Z]{4}$/.test(code))throw new Error("Enter a valid 4-letter ICAO code.");
+  const query=`[out:json][timeout:30];(area["icao"="${code}"]["aeroway"="aerodrome"];area["ref"="${code}"]["aeroway"="aerodrome"];)->.airport; nwr(area.airport)["aeroway"~"^(runway|taxiway|parking_position|apron|holding_position)$"]; out geom;`;
+  const response=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8"},body:"data="+encodeURIComponent(query)});
+  if(!response.ok)throw new Error("OpenStreetMap/Overpass request failed (HTTP "+response.status+").");
+  const result=await response.json();
+  const features=[];
+  for(const el of result.elements||[]){
+    const p={...el.tags,osm_id:el.id,osm_type:el.type};
+    if(el.type==="way"&&Array.isArray(el.geometry)&&el.geometry.length>1){
+      const coords=el.geometry.map(pt=>[pt.lon,pt.lat]);
+      const kind=String(el.tags?.aeroway||"");
+      if(kind==="apron"&&coords.length>=4)features.push({type:"Feature",properties:p,geometry:{type:"Polygon",coordinates:[[...coords,coords[0]]] }});
+      else features.push({type:"Feature",properties:p,geometry:{type:"LineString",coordinates:coords}});
+    }else if(el.type==="node"&&Number.isFinite(el.lon)&&Number.isFinite(el.lat)){
+      features.push({type:"Feature",properties:p,geometry:{type:"Point",coordinates:[el.lon,el.lat]}});
+    }
+  }
+  if(!features.length)throw new Error("No airport surface features found for "+code+". OSM may not have detailed taxiways or stand labels for this airport.");
+  return {airport:code,airac:"OpenStreetMap (not AIRAC)",source:"OpenStreetMap",geojson:{type:"FeatureCollection",features}};
+}
 function drawTaxiSurface() {
   if(!taxiMap||!taxiMap.isStyleLoaded())return;
   const data=taxiSurface?.geojson||taxiSurface;
@@ -984,7 +1006,7 @@ function renderTaxi() {
   drawTaxiSurface();
   setTimeout(()=>taxiMap?.resize(),80);
 }
-$("taxiAirport").addEventListener("change",()=>{const code=$("taxiAirport").value.trim().toUpperCase();if(code){if(taxiSurface?.airport&&taxiSurface.airport!==code)$("taxiSurfaceStatus").textContent="Imported surface data is for "+taxiSurface.airport+", not "+code+". Please load matching airport data.";else toast("Airport set to "+code+". Import matching scenery surface GeoJSON to display exact labels.");}});
+$("taxiAirport").addEventListener("change",async()=>{const code=$("taxiAirport").value.trim().toUpperCase();$("taxiAirport").value=code;if(!code)return;$("taxiSurfaceStatus").textContent="Searching OpenStreetMap for "+code+" airport runways, taxiways and parking stands…";try{taxiSurface=await loadTaxiSurfaceFromOpenStreetMap(code);write(TAXI_SURFACE_KEY,taxiSurface);$("taxiSurfaceStatus").textContent="Loaded "+code+" · "+taxiSurface.geojson.features.length+" mapped surface features from OpenStreetMap. Runway/taxiway/stand coverage and labels depend on community map data; this is not AIRAC or scenery data.";drawTaxiSurface();const coords=taxiSurface.geojson.features.flatMap(f=>f.geometry.type==="Point"?[f.geometry.coordinates]:f.geometry.type==="LineString"?f.geometry.coordinates:f.geometry.type==="Polygon"?f.geometry.coordinates.flat():[]);if(coords.length&&taxiMap){const b=coords.reduce((acc,p)=>acc.extend(p),new maplibregl.LngLatBounds(coords[0],coords[0]));taxiMap.fitBounds(b,{padding:50,maxZoom:16});}toast("Airport surface map loaded.");}catch(err){$("taxiSurfaceStatus").textContent="Automatic surface lookup failed: "+err.message+" You can still import local scenery GeoJSON.";}});
 $("taxiMode").addEventListener("change",()=>{ $("taxiNotice").textContent=$("taxiMode").value==="airport"?"Airport overview mode is a general map context only; no taxiway or runway geometry database is loaded.":"Own-aircraft position is displayed from SimConnect telemetry.";});
 renderIntelligence();renderTaxi();
 
