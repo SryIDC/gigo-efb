@@ -632,7 +632,7 @@ renderPerfAircraft();
 
 // ---------- ATC scratchpad and logbook ----------
 const SCRATCH_KEY = "flightdeck.atc.scratchpad.v1";
-let scratchCanvas, scratchCtx, scratchTool = "pen", scratchDrawing = false, scratchLast = null;
+let scratchCanvas, scratchCtx, scratchDpr = 1, scratchTool = "pen", scratchDrawing = false, scratchLast = null;
 let scratchUndoStack = [];
 function scratchSave() {
   if (!scratchCanvas) return;
@@ -647,7 +647,7 @@ function scratchSnapshot() {
 function scratchLoadImage(src, after) {
   if (!src || !scratchCtx) return after?.();
   const img = new Image();
-  img.onload = () => { scratchCtx.clearRect(0,0,scratchCanvas.width,scratchCanvas.height); scratchCtx.drawImage(img,0,0,scratchCanvas.width,scratchCanvas.height); after?.(); };
+  img.onload = () => { scratchCtx.save(); scratchCtx.setTransform(1,0,0,1,0,0); scratchCtx.clearRect(0,0,scratchCanvas.width,scratchCanvas.height); scratchCtx.drawImage(img,0,0,scratchCanvas.width,scratchCanvas.height); scratchCtx.restore(); after?.(); };
   img.onerror = () => after?.(); img.src = src;
 }
 function setupScratchpad() {
@@ -663,7 +663,7 @@ function setupScratchpad() {
     if (saved) scratchLoadImage(saved);
     else { try { scratchLoadImage(localStorage.getItem(SCRATCH_KEY)); } catch {} }
   };
-  resize(); window.addEventListener("resize", resize);
+  resize(); window.addEventListener("resize", resize); if(window.ResizeObserver) new ResizeObserver(()=>resize()).observe(scratchCanvas.parentElement);
   document.querySelectorAll("[data-scratch-tool]").forEach(btn => btn.addEventListener("click", () => {
     scratchTool = btn.dataset.scratchTool;
     document.querySelectorAll("[data-scratch-tool]").forEach(b => { const active=b===btn; b.classList.toggle("active",active); b.setAttribute("aria-pressed",String(active)); });
