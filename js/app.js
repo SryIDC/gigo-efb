@@ -280,6 +280,53 @@ $("newFlight").onclick = () => {
   clearOfp(); wx.clear(); ready.reset(); setFlight(emptyFlight()); show("flight"); $("dep").focus();
 };
 
+// ---------- VATSIM network events ----------
+let networkEvents = [];
+const eventDate = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "Time not available" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"; };
+function renderEvents() {
+  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value;
+  const filtered = networkEvents.filter(event => {
+    const airports = (event.airports || []).map(a => a.icao).join(" ");
+    const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" ")).join(" ");
+    return (!type || event.type === type) && [event.name,event.type,event.short_description,event.description,airports,organizers].join(" ").toLowerCase().includes(query);
+  });
+  $("eventsGrid").replaceChildren(...filtered.map(event => {
+    const airports = (event.airports || []).map(a => a.icao).filter(Boolean).join(" · ");
+    const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" / ")).filter(Boolean).join(", ");
+    const banner = event.banner && /^https:\/\//i.test(event.banner) ? h("img", { className: "event-banner", src: event.banner, alt: "", loading: "lazy" }) : null;
+    const routeList = (event.routes || []).map(route => (route.departure || "?") + " → " + (route.arrival || "?") + (route.route ? " · " + route.route : "")).join("\n");
+    const description = String(event.short_description || event.description || "No event description provided.").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim();
+    const link = /^https:\/\/(my\.vatsim\.net|vatsim\.net)\//i.test(event.link || "") ? event.link : "https://my.vatsim.net/events";
+    return h("article", { className: "card event-card" }, banner,
+      h("div", { className: "row between" }, h("span", { className: "chip" }, event.type || "Event"), h("span", { className: "muted" }, "#" + (event.id ?? ""))),
+      h("h2", {}, event.name || "Untitled event"),
+      h("p", { className: "event-time" }, "START · " + eventDate(event.start_time)),
+      h("p", { className: "event-time" }, "END · " + eventDate(event.end_time)),
+      airports ? h("p", { className: "event-airports" }, "✈ " + airports) : null,
+      organizers ? h("p", { className: "muted" }, "Organised by " + organizers) : null,
+      h("p", { className: "event-description" }, description || "Event details available on VATSIM."),
+      routeList ? h("details", {}, h("summary", {}, "Published routes"), h("pre", { className: "event-routes" }, routeList)) : null,
+      h("a", { className: "btn primary", href: link, target: "_blank", rel: "noopener noreferrer" }, "Event details ↗"));
+  }));
+  $("eventsStatus").textContent = filtered.length ? "Showing " + filtered.length + " of " + networkEvents.length + " current and upcoming events · Times shown in UTC." : networkEvents.length ? "No events match your search." : "No events available yet.";
+}
+async function loadEvents() {
+  $("eventsRefresh").disabled = true; $("eventsStatus").textContent = "Fetching current and upcoming VATSIM events…";
+  try {
+    let result;
+    if (desktop?.events) result = await desktop.events();
+    else { const response = await fetch("https://my.vatsim.net/api/v2/events/latest", { headers: { Accept: "application/json" }, cache: "no-store" }); result = { status: response.status, body: await response.json() }; }
+    if (result.status !== 200) throw new Error(result.body?.error || "VATSIM Events API request failed.");
+    networkEvents = Array.isArray(result.body.events) ? result.body.events : Array.isArray(result.body.data) ? result.body.data : [];
+    networkEvents.sort((a,b) => new Date(a.start_time) - new Date(b.start_time));
+    renderEvents();
+  } catch (error) { $("eventsStatus").textContent = "Could not load events: " + error.message; $("eventsGrid").replaceChildren(empty("Check your internet connection and refresh. Events are provided by VATSIM.")); }
+  finally { $("eventsRefresh").disabled = false; }
+}
+$("eventsRefresh").onclick = loadEvents;
+$("eventsSearch").oninput = renderEvents;
+$("eventsType").onchange = renderEvents;
+
 // ---------- weather ----------
 function weatherCard(label, icao, entry, span) {
   const node = card(null);
