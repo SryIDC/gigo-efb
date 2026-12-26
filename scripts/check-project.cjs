@@ -46,9 +46,11 @@ for (const htmlFile of ["index.html", "radar.html", "auth.html", "account-settin
     const filename = `${htmlFile}:inline-script-${++scriptIndex}`;
     if (/\btype\s*=\s*["']module["']/i.test(attrs)) {
       const tempFile = path.join(os.tmpdir(), `efb-inline-${process.pid}-${scriptIndex}.mjs`);
-      try {\n        fs.writeFileSync(tempFile, source);
+      try {
+        fs.writeFileSync(tempFile, source);
         execFileSync(process.execPath, ["--check", tempFile], { stdio: "inherit" });
-      } finally {\n        fs.rmSync(tempFile, { force: true });
+      } finally {
+        fs.rmSync(tempFile, { force: true });
       }
     } else {
       new vm.Script(source, { filename });
