@@ -981,7 +981,8 @@ function renderTaxi() {
   if(!window.maplibregl){host.textContent="Map library unavailable. Check internet access or vendor map assets.";return;}
   if(!taxiMap){host.replaceChildren();taxiMap=new maplibregl.Map({container:host,style:"https://tiles.openfreemap.org/styles/dark",center:[80.17,13.08],zoom:10});taxiMap.addControl(new maplibregl.NavigationControl({showCompass:true}));taxiMap.on("error",()=>{const note=$("taxiNotice");if(note)note.textContent="Map tiles/style could not load. Verify internet access; live SimConnect position remains available in the data panel.";});taxiMap.on("load",drawTaxiSurface);}
   if(d&&Number.isFinite(d.latitude)&&Number.isFinite(d.longitude)){const pos=[d.longitude,d.latitude];if(!taxiMarker){taxiMap.setCenter(pos);taxiMap.setZoom(13);taxiMarker=new maplibregl.Marker({color:"#5cd6e8"}).setLngLat(pos).addTo(taxiMap);}else taxiMarker.setLngLat(pos);}
-  drawTaxiSurface();\n  setTimeout(()=>taxiMap?.resize(),80);
+  drawTaxiSurface();
+  setTimeout(()=>taxiMap?.resize(),80);
 }
 $("taxiAirport").addEventListener("change",()=>{const code=$("taxiAirport").value.trim().toUpperCase();if(code){if(taxiSurface?.airport&&taxiSurface.airport!==code)$("taxiSurfaceStatus").textContent="Imported surface data is for "+taxiSurface.airport+", not "+code+". Please load matching airport data.";else toast("Airport set to "+code+". Import matching scenery surface GeoJSON to display exact labels.");}});
 $("taxiMode").addEventListener("change",()=>{ $("taxiNotice").textContent=$("taxiMode").value==="airport"?"Airport overview mode is a general map context only; no taxiway or runway geometry database is loaded.":"Own-aircraft position is displayed from SimConnect telemetry.";});
