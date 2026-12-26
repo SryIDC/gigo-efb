@@ -21,7 +21,40 @@ export function toSeconds(v) {
 
 const airport = a => ({ icao: text(a.icao_code || a.icao).toUpperCase(), name: text(a.name), runway: text(a.plan_rwy || a.runway), lat: number(a.pos_lat), lon: number(a.pos_long) });
 
-export function parseOfp(data) {
+
+function performanceNumber(v) {
+  if (v === null || v === undefined || v === "") return null;
+  const n = Number(v);
+  return Number.isFinite(n) ? n : null;
+}
+function firstDefined(...values) { return values.find(v => v !== null && v !== undefined && v !== ""); }
+function parseTLR(tlr, originRunway, units) {
+  if (!tlr || typeof tlr !== "object") return null;
+  const takeoff = tlr.takeoff || tlr.Takeoff || {};
+  const landing = tlr.landing || tlr.Landing || {};
+  const runways = takeoff.runways || takeoff.Runways || [];
+  const norm = v => String(v ?? "").toUpperCase().replace(/^RWY?\s*/, "").replace(/^0+/, "");
+  const selected = Array.isArray(runways) ? runways.find(r => norm(r.ident || r.runway || r.name) === norm(originRunway)) || (runways.length === 1 ? runways[0] : null) : null;
+  const dist = (obj, ...keys) => performanceNumber(firstDefined(...keys.map(k => obj?.[k])));
+  const conditions = takeoff.conditions || takeoff.Conditions || {};
+  const landConditions = landing.conditions || landing.Conditions || {};
+  const dry = landing.distance_dry || landing.DistanceDry || {};
+  const wet = landing.distance_wet || landing.DistanceWet || {};
+  const distanceValue = obj => {
+    const factored = obj.factored_distance || obj.FactoredDistance || {};
+    return dist(factored, "int", "value", "feet") ?? dist(obj, "factored_distance", "distance", "total_distance");
+  };
+  const vref = obj => dist(obj, "vref", "reference_speed", "speed") ?? dist(obj.speeds || obj.Speeds || {}, "vref", "Vref");
+  const result = {
+    source: "SimBrief TLR (OFP runway analysis)", units: units || "kg", runway: firstDefined(selected?.ident, selected?.runway, originRunway, conditions.planned_runway),
+    conditions: { airport: conditions.airport_icao, runway: conditions.planned_runway, weight: dist(conditions,"planned_weight"), windDirection: dist(conditions,"wind_direction"), windSpeed: dist(conditions,"wind_speed"), temperatureC: dist(conditions,"temperature"), altimeter: dist(conditions,"altimeter"), surface: conditions.surface_condition },
+    takeoff: selected ? { v1: dist(selected,"speeds_v1","V1","v1"), vr: dist(selected,"speeds_vr","VR","vr"), v2: dist(selected,"speeds_v2","V2","v2"), flap: firstDefined(selected.flap_setting,selected.FlapSetting), thrust: firstDefined(selected.thrust_setting,selected.ThrustSetting), flexC: dist(selected,"flex_temperature","FlexTemperature"), takeoffDistanceFt: dist(selected,"takeoff_distance","TakeoffDistance"), obstacleDistanceFt: dist(selected,"obstacle_distance","ObstacleDistance"), runwayLimitWeight: dist(selected,"runway_limit_weight","RunwayLimitWeight") } : null,
+    landing: { flap: firstDefined(landConditions.flap_setting,landConditions.FlapSetting), vrefDryKt: vref(dry), vrefWetKt: vref(wet), dryFactoredDistanceFt: distanceValue(dry), wetFactoredDistanceFt: distanceValue(wet), runway: landConditions.planned_runway, surface: landConditions.surface_condition }
+  };
+  const hasData = !!(result.takeoff && [result.takeoff.v1,result.takeoff.vr,result.takeoff.v2].some(Number.isFinite) || [result.landing.vrefDryKt,result.landing.dryFactoredDistanceFt].some(Number.isFinite));
+  return hasData ? result : null;
+}
+\nexport function parseOfp(data) {
   if (!data?.origin || !data?.destination) throw new Error("This file is not a SimBrief flight plan.");
   const { general = {}, aircraft = {}, atc = {}, fuel = {}, weights = {}, times = {}, params = {}, weather = {} } = data;
   const origin = airport(data.origin), destination = airport(data.destination);
@@ -51,7 +84,7 @@ export function parseOfp(data) {
     arrives: toDate(times.sched_in || times.est_in),
     enrouteSec: toSeconds(times.est_time_enroute),
     blockSec: toSeconds(times.est_block || times.sched_block),
-    generated: toDate(params.time_generated),
+    generated: toDate(params.time_generated),\n    performance: parseTLR(data.TLR || data.tlr, origin.runway, text(params.units)),
     metar: { origin: text(data.origin.metar || weather.orig_metar), destination: text(data.destination.metar || weather.dest_metar) },
     fixes: fixes.map(f => ({
       ident: text(f.ident), airway: text(f.via_airway), altitudeFt: number(f.altitude_feet),
