@@ -784,6 +784,8 @@ try {
   // Only restore the OFP if it still matches the flight on screen.
   if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; } }
 } catch { clearOfp(); }
-applyPrefs(); setInterval(tick, 1000);\nsetInterval(checkEventReminders, 30000);\ncheckEventReminders();
+applyPrefs(); setInterval(tick, 1000);
+setInterval(checkEventReminders, 30000);
+checkEventReminders();
 fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
 show(location.hash.slice(1));
