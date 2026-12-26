@@ -1170,13 +1170,13 @@ function buildTaxiRoute(){
     const marker=features.filter(f=>f.geometry?.type==="Point"&&["holding_position","hold_short","runway"].includes(String(f.properties?.aeroway||"").toLowerCase())&&labelValues(f).some(v=>norm(v)===holdKey));
     if(marker.length)marker.forEach(f=>routeFeatures.push({...f,properties:{...f.properties,route_role:"hold-short"}}));
     else{
-      const runway=routeLines.find(f=>String(f.properties?.aeroway||"").toLowerCase()==="runway"&&labelValues(f).some(v=>norm(v)===holdKey));
+      const runway=routeFeatures.find(f=>String(f.properties?.aeroway||"").toLowerCase()==="runway"&&labelValues(f).some(v=>norm(v)===holdKey));
       if(runway){const geom=runway.geometry,coords=geom.type==="LineString"?geom.coordinates:geom.coordinates?.[0];if(coords?.length)routeFeatures.push({type:"Feature",properties:{route_role:"hold-short",identifier:hold},geometry:{type:"Point",coordinates:coords[Math.floor(coords.length/2)]}});}
       else missing.push("hold-short "+hold);
     }
   }
   taxiRouteGeoJSON={type:"FeatureCollection",features:routeFeatures};drawTaxiRoute();
-  const coords=routeFeatures.filter(f=>f.properties.route_role==="route").flatMap(f=>f.geometry.type==="LineString"?f.geometry.coordinates:f.geometry.coordinates.flat()).filter(p=>Array.isArray(p)&&p.length>=2&&p.every(Number.isFinite));
+  const coords=routeFeatures.filter(f=>f.properties.route_role==="route").flatMap(f=>{const g=f.geometry;return g.type==="LineString"?g.coordinates:g.type==="MultiLineString"?g.coordinates.flat():g.type==="Polygon"?g.coordinates.flat():g.type==="MultiPolygon"?g.coordinates.flat(2):[];}).filter(p=>Array.isArray(p)&&p.length>=2&&p.every(Number.isFinite));
   if(coords.length&&taxiMap){const xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1]);taxiMap.resize();taxiMap.fitBounds([[Math.min(...xs),Math.min(...ys)],[Math.max(...xs),Math.max(...ys)]],{padding:60,maxZoom:18,duration:550});}
   if(status)status.textContent="Highlighted "+unique.length+" actual airport taxiway/runway feature(s) in clearance order: "+tokens.join(" → ")+"."+(missing.length?" Unmatched identifiers: "+missing.join(", ")+".":"")+" This restores the earlier feature-matching route behavior; it does not claim connected path validation.";
   setState(missing.length?"Route partly matched":"Route displayed",missing.length?"warn":"ok");
