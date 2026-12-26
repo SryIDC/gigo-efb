@@ -263,3 +263,19 @@ code,.mono{font-variant-numeric:tabular-nums}
 .airport-suggestion-name{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .airport-suggestion-meta{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .airport-search-status{padding:9px 10px;font-size:11px;color:var(--muted)}
+
+/* Taxi assistant: compact controls and expanded airport map */
+#page-taxi .card{gap:10px;padding:14px}
+#page-taxi .fields{gap:10px;margin-top:4px}
+#page-taxi .taxi-route-panel{padding:10px 12px;margin-top:4px}
+#page-taxi .taxi-route-panel h3{margin:0 0 3px}
+#page-taxi .taxi-route-panel .muted{margin:3px 0}
+#page-taxi .taxi-route-actions{align-items:end;gap:8px}
+#page-taxi .taxi-hold-hint{font-size:10px;margin:0;color:var(--muted)}
+#page-taxi .taxi-map-toolbar{display:flex;align-items:center;justify-content:space-between;gap:8px;margin:0 0 6px}
+#page-taxi .taxi-map-toolbar .row{gap:6px}
+#page-taxi .taxi-map{height:clamp(480px,76vh,900px);min-height:480px}
+#taxiMap:fullscreen{height:100vh!important;width:100vw!important;border-radius:0!important;border:0!important}
+#taxiMap:fullscreen .maplibregl-canvas{width:100%!important;height:100%!important}
+@media(max-height:750px){#page-taxi .taxi-map{height:70vh;min-height:380px}#page-taxi .card{gap:8px;padding:10px}}
+@media(max-width:650px){#page-taxi .taxi-map{height:68vh;min-height:360px}}
