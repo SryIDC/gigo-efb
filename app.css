@@ -295,3 +295,13 @@ code,.mono{font-variant-numeric:tabular-nums}
 
 /* Distinct airport pavement palette: runway, apron, stand area never blend */
 #page-taxi .taxi-map{background:#080e15}
+
+/* Advanced airport moving-map controls */
+#page-taxi .taxi-map-toolbar{flex-wrap:wrap;align-items:center;margin:10px 0 8px}
+#page-taxi .taxi-map-toolbar .row{flex-wrap:wrap}
+#page-taxi .taxi-map-toolbar button[aria-pressed="true"]{border-color:#39e6c1;color:#5af4d2;background:rgba(30,190,153,.12)}
+#page-taxi .taxi-layer-panel{display:flex;flex-wrap:wrap;gap:10px 18px;padding:12px 14px;margin:0 0 10px;border:1px solid var(--border);border-radius:12px;background:rgba(10,19,29,.82)}
+#page-taxi .taxi-layer-panel[hidden]{display:none!important}
+#page-taxi .taxi-layer-panel label{display:flex;align-items:center;gap:7px;font-size:12px;color:var(--muted);cursor:pointer}
+#page-taxi .taxi-layer-panel input{accent-color:#4de9c7}
+#page-taxi .taxi-map-toolbar .chip{font-size:10px;margin-left:6px}
