@@ -201,7 +201,7 @@ function importOfp(data) {
   };
   wx.clear();
   ready.auto("ofp");
-  save(); fillForm(); renderFlight(); loadFlightWeather();
+  save(); fillForm(); renderFlight(); renderPerfAircraft(); loadFlightWeather();
 }
 
 async function api(name, params) {
@@ -444,6 +444,35 @@ function renderPerfAircraft() {
   $("perfDataState").textContent = profile?.validated ? "Validated profile" : "No validated data";
   $("perfDataState").className = `chip${profile?.validated ? " ok" : " warn"}`;
   $("perfOut").replaceChildren();
+  renderSimBriefPerformance();
+}
+function renderSimBriefPerformance() {
+  const imported = ofp?.performance;
+  const out = $("perfOut");
+  if (!out) return;
+  if (!imported) {
+    out.replaceChildren(stat("SimBrief runway analysis", "Not present in imported OFP"), stat("Status", "Generate a plan with Runway Analysis enabled for a supported aircraft."));
+    return;
+  }
+  const cards = [stat("Performance source", imported.source), stat("SimBrief aircraft", ofp.aircraft || "—"), stat("Departure runway", imported.takeoff?.runway || imported.runway || ofp.origin.runway || "—")];
+  const t = imported.takeoff;
+  if (t) {
+    if (Number.isFinite(t.v1)) cards.push(stat("V1", `${nf(t.v1)} kt`));
+    if (Number.isFinite(t.vr)) cards.push(stat("VR", `${nf(t.vr)} kt`));
+    if (Number.isFinite(t.v2)) cards.push(stat("V2", `${nf(t.v2)} kt`));
+    if (t.flap) cards.push(stat("Takeoff flap", t.flap));
+    if (t.thrust) cards.push(stat("Thrust setting", t.thrust));
+    if (Number.isFinite(t.flexC)) cards.push(stat("FLEX / assumed temp", `${nf(t.flexC)} °C`));
+    if (Number.isFinite(t.takeoffDistanceFt)) cards.push(stat("Takeoff distance (OFP)", `${nf(t.takeoffDistanceFt)} ft`));
+    if (Number.isFinite(t.obstacleDistanceFt)) cards.push(stat("Obstacle distance (OFP)", `${nf(t.obstacleDistanceFt)} ft`));
+  }
+  const l = imported.landing;
+  if (Number.isFinite(l.vrefDryKt)) cards.push(stat("Landing VREF dry", `${nf(l.vrefDryKt)} kt`));
+  if (Number.isFinite(l.vrefWetKt)) cards.push(stat("Landing VREF wet", `${nf(l.vrefWetKt)} kt`));
+  if (Number.isFinite(l.dryFactoredDistanceFt)) cards.push(stat("Landing factored distance dry", `${nf(l.dryFactoredDistanceFt)} ft`));
+  if (Number.isFinite(l.wetFactoredDistanceFt)) cards.push(stat("Landing factored distance wet", `${nf(l.wetFactoredDistanceFt)} ft`));
+  cards.push(stat("Data note", "Imported SimBrief output; not recalculated or certified."));
+  out.replaceChildren(...cards);
 }
 $("perfAircraft").addEventListener("change", renderPerfAircraft);
 $("calc").onclick = () => {
