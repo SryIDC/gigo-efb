@@ -6,7 +6,7 @@ import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { decodeMetar } from "../js/metar.js";
 import { parseOfp, toSeconds, toDate } from "../js/ofp.js";
-import { simbrief, weather, events } from "../lib/upstream.mjs";
+import { simbrief, weather, events, vatsim } from "../lib/upstream.mjs";
 
 const reply = (body, status = 200) => Promise.resolve(new Response(body, { status }));
 const sample = JSON.parse(readFileSync(new URL("./fixture.json", import.meta.url)));
@@ -174,4 +174,19 @@ test("VATSIM sign-in rejects a wrong state and reports missing setup", async () 
   assert.deepEqual(await (await call("me", {})).json(), { configured: false, connected: false });
   assert.equal((await call("logout", env)).status, 405);
   assert.equal((await call("logout", env, { method: "POST" })).status, 204);
+});
+
+test("VATSIM public network and audio-client feeds are routed and returned", async () => {
+  const network = { general: { update_timestamp: "2026-12-26T10:00:00Z" }, pilots: [{ callsign: "AAL123", latitude: 1, longitude: 2, flight_plan: { departure: "VOMM", arrival: "VIDP" } }], controllers: [{ callsign: "VOMM_TWR", frequency: "118.100" }], atis: [], servers: [], prefiles: [], facilities: [], ratings: [], pilot_ratings: [], military_ratings: [] };
+  const audio = [{ callsign: "VOMM_TWR", transceivers: [{ id: 1, frequency: 118100000, latDeg: 12.99, lonDeg: 80.18, heightMslM: 15, heightAglM: 12 }] }];
+  let urls = [];
+  const fetcher = url => { urls.push(url); return reply(JSON.stringify(url.endsWith("transceivers-data.json") ? audio : network)); };
+  const n = await vatsim({ feed: "data" }, fetcher);
+  const a = await vatsim({ feed: "transceivers" }, fetcher);
+  assert.equal(n.status, 200); assert.equal(n.body.pilots[0].callsign, "AAL123");
+  assert.equal(n.body.controllers[0].frequency, "118.100");
+  assert.equal(a.status, 200); assert.equal(a.body[0].transceivers[0].frequency, 118100000);
+  assert.deepEqual(urls, ["https://data.vatsim.net/v3/vatsim-data.json", "https://data.vatsim.net/v3/transceivers-data.json"]);
+  assert.equal((await vatsim({ feed: "unknown" }, fetcher)).status, 400);
+  assert.equal((await vatsim({ feed: "data" }, () => reply("bad json"))).status, 502);
 });
