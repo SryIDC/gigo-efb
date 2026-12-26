@@ -14,7 +14,7 @@ const feature = (type, coordinates, properties = {}) => ({ type: "Feature", geom
 let map, api, airports = {}, airlines = {}, feed = null, transceivers = [], selected = "", follow = false, timer, busy = false, mapReady = false;
 const trails = new Map();
 let own = null, ownTrail = [], planned = [], followOwn = false;
-let vgDataset = null, vgEnabled = true, vgFlightLevel = 250, vgSectorCache = [];
+let vgDataset = null, vgEnabled = true, vgFlightLevel = 250, vgSectorCache = [], vgLoadTask = null;
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
