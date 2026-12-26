@@ -279,3 +279,10 @@ code,.mono{font-variant-numeric:tabular-nums}
 #taxiMap:fullscreen .maplibregl-canvas{width:100%!important;height:100%!important}
 @media(max-height:750px){#page-taxi .taxi-map{height:70vh;min-height:380px}#page-taxi .card{gap:8px;padding:10px}}
 @media(max-width:650px){#page-taxi .taxi-map{height:68vh;min-height:360px}}
+
+/* Empty state before an airport is explicitly searched */
+#page-taxi .taxi-map-empty{min-height:clamp(280px,55vh,620px);display:flex;flex-direction:column;align-items:center;justify-content:center;gap:10px;padding:24px;text-align:center;border:1px dashed #34465a;border-radius:14px;background:linear-gradient(145deg,#111d2a,#0c1520);color:var(--muted)}
+#page-taxi .taxi-map-empty[hidden],#page-taxi .taxi-map-toolbar[hidden],#page-taxi .taxi-map[hidden]{display:none!important}
+#page-taxi .taxi-map-empty strong{color:var(--text);font-size:15px}
+#page-taxi .taxi-map-empty span{max-width:360px;font-size:12px;line-height:1.5}
+#page-taxi .taxi-map-empty-icon{font-size:30px;opacity:.65}
