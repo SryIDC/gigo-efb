@@ -296,9 +296,9 @@ $("newFlight").onclick = () => {
 // ---------- VATSIM network events ----------
 let networkEvents = [];
 const EVENT_INTEREST_KEY = "flightdeck.vatsim.events.interested.v1";
-let interestedEvents = read(EVENT_INTEREST_KEY, {});
+let interestedEvents = read(EVENT_INTEREST_KEY, {});\nconst EVENT_REMIND_KEY = "flightdeck.vatsim.events.reminders.v1";\nlet remindEvents = read(EVENT_REMIND_KEY, {});\nconst DISCORD_PREF_KEY = "flightdeck.vatsim.events.discord.v1";\nlet discordPrefs = read(DISCORD_PREF_KEY, { enabled:false, url:"", sentIds:[] });
 const saveInterested = () => write(EVENT_INTEREST_KEY, interestedEvents);
-function toggleEventInterest(event, button) {
+function toggleEventReminder(event, button) {\n  const id=String(event.id ?? event.name ?? ""); if(!id)return;\n  if(remindEvents[id]) { delete remindEvents[id]; write(EVENT_REMIND_KEY,remindEvents); button.textContent="🔔 Remind me"; button.classList.remove("interested"); toast("Event reminder turned off."); return; }\n  const start=new Date(event.start_time).getTime(); if(!Number.isFinite(start)||start<=Date.now()){toast("This event has already started or has an invalid start time.");return;}\n  remindEvents[id]={id,name:event.name||"VATSIM event",start_time:event.start_time,notified:{}}; write(EVENT_REMIND_KEY,remindEvents);\n  if("Notification" in window&&Notification.permission==="default")Notification.requestPermission().catch(()=>{});\n  button.textContent="🔔 Reminder on";button.classList.add("interested");toast("Reminder enabled. You’ll get alerts 2 hours, 1 hour and 30 minutes before the event while the app is running.");checkEventReminders();\n}\nfunction toggleEventInterest(event, button) {
   const id = String(event.id ?? event.name ?? "");
   if (!id) return;
   if (interestedEvents[id]) {
@@ -318,7 +318,7 @@ function toggleEventInterest(event, button) {
 function checkEventReminders() {
   const now = Date.now(); let changed = false;
   const reminders = [{ key: "2h", ms: 2 * 60 * 60 * 1000, label: "2 hours" }, { key: "1h", ms: 60 * 60 * 1000, label: "1 hour" }, { key: "30m", ms: 30 * 60 * 1000, label: "30 minutes" }];
-  for (const [id, item] of Object.entries(interestedEvents)) {
+  for (const [id, item] of Object.entries(remindEvents)) {
     const start = new Date(item.start_time).getTime();
     if (!Number.isFinite(start)) continue;
     if (!item.notified || typeof item.notified !== "object") item.notified = {};
@@ -935,3 +935,34 @@ function renderTaxi() {
 $("taxiAirport").addEventListener("change",()=>{const code=$("taxiAirport").value.trim().toUpperCase();if(code)toast("Airport set to "+code+". Surface diagram data is not connected yet.");});
 $("taxiMode").addEventListener("change",()=>{ $("taxiNotice").textContent=$("taxiMode").value==="airport"?"Airport overview mode is a general map context only; no taxiway or runway geometry database is loaded.":"Own-aircraft position is displayed from SimConnect telemetry.";});
 renderIntelligence();renderTaxi();
+
+
+// ---------- Optional Discord event updates ----------
+// Webhook URL is user-provided, stored locally, and never sent to our own server.
+function validDiscordWebhook(value) { try { const u=new URL(value); return u.protocol==="https:"&&u.hostname==="discord.com"&&/^\\/api\\/webhooks\\/\\d+\\//.test(u.pathname); } catch { return false; } }
+function saveDiscordSettings() {
+  const enabled=$("discordEvents").checked, url=$("discordWebhook").value.trim();
+  if(enabled&&!validDiscordWebhook(url)){ $("discordStatus").textContent="Enter a valid Discord webhook URL (discord.com/api/webhooks/…)."; return false; }
+  discordPrefs={...discordPrefs,enabled,url};write(DISCORD_PREF_KEY,discordPrefs);$("discordStatus").textContent=enabled?"Discord event updates enabled. URL is stored locally.":"Webhook saved but disabled.";return true;
+}
+async function postDiscord(payload) {
+  if(!validDiscordWebhook(discordPrefs.url))throw new Error("Invalid Discord webhook URL.");
+  const response=await fetch(discordPrefs.url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
+  if(!response.ok)throw new Error("Discord webhook returned HTTP "+response.status);
+}
+async function notifyDiscordNewEvents(events) {
+  if(!discordPrefs.enabled||!validDiscordWebhook(discordPrefs.url))return;
+  const sent=new Set(discordPrefs.sentIds||[]);
+  const fresh=events.filter(e=>e.id!=null&&!sent.has(String(e.id))&&new Date(e.start_time).getTime()>Date.now());
+  if(!fresh.length)return;
+  // Keep webhook posts bounded; only newly seen events, max 5 per refresh.
+  for(const event of fresh.slice(0,5)) {
+    try { await postDiscord({embeds:[{title:String(event.name||"VATSIM event").slice(0,256),description:String(event.short_description||"New VATSIM event published.").replace(/<[^>]*>/g," ").slice(0,1500),url:/^https:\\/\\/(my\\.vatsim\\.net|vatsim\\.net)\\//i.test(event.link||"")?event.link:"https://my.vatsim.net/events",color:5814783,fields:[{name:"Starts (UTC)",value:eventDate(event.start_time),inline:true},{name:"Airports",value:(event.airports||[]).map(a=>a.icao).filter(Boolean).join(", ").slice(0,200)||"Not specified",inline:true}],footer:{text:"Flight EFB · VATSIM event feed"}}]});sent.add(String(event.id)); }
+    catch(error){$("discordStatus").textContent="Webhook delivery failed: "+error.message;break;}
+  }
+  discordPrefs.sentIds=[...sent].slice(-500);write(DISCORD_PREF_KEY,discordPrefs);
+}
+$("discordEvents").checked=!!discordPrefs.enabled;$("discordWebhook").value=discordPrefs.url||"";
+$("saveDiscord").onclick=()=>{if(saveDiscordSettings())toast("Discord webhook settings saved.");};
+$("testDiscord").onclick=async()=>{if(!saveDiscordSettings())return;try{await postDiscord({content:"Flight EFB Discord webhook test — event updates are configured."});$("discordStatus").textContent="Test message sent successfully.";toast("Discord test message sent.");}catch(error){$("discordStatus").textContent="Webhook test failed: "+error.message;}};
+setInterval(checkEventReminders,30000);
