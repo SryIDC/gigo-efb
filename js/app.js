@@ -934,17 +934,50 @@ function renderIntelligence() {
   plan.replaceChildren(...(p?[stat("Route",p.origin.icao+" → "+p.destination.icao),stat("Alternate",p.alternate.icao||"—"),stat("Block time",p.blockSec?nf(p.blockSec/60)+" min":"—"),stat("Planned cruise",p.cruiseFt?nf(p.cruiseFt)+" ft":"—"),stat("Route distance",p.distanceNm?nf(p.distanceNm)+" NM":"—"),stat("Aircraft",p.aircraft||flight.aircraft||"—")]:[h("div",{className:"empty"},"Import a SimBrief OFP to show flight plan context.")]));
   const weather=[]; for(const [label,icao] of airports()){const record=wx.get(icao);const report=record?.data?.metar;const decoded=report?decodeMetar(report):null;weather.push(h("div",{className:"item"},h("span",{},h("b",{},label+" · "+icao),h("small",{className:"muted"},report||record?.error||"Weather not loaded yet. Open Weather to refresh.")),h("span",{className:"chip "+(decoded?.category||"warn")},decoded?.category||"N/A")));} $("intelWeather").replaceChildren(...weather);
 }
+const TAXI_SURFACE_KEY = "flightdeck.taxi.surface.geojson.v1";
+let taxiSurface = read(TAXI_SURFACE_KEY, null);
 let taxiMap=null,taxiMarker=null;
+function taxiSurfaceLabel(feature) {
+  const p=feature?.properties||{};
+  return String(p.name||p.ref||p.taxiway||p.runway||p.label||"").trim();
+}
+function validTaxiSurface(data) {
+  if(!data||data.type!=="FeatureCollection"||!Array.isArray(data.features))return false;
+  return data.features.every(f=>f&&f.type==="Feature"&&f.geometry&&["LineString","MultiLineString","Polygon","MultiPolygon","Point"].includes(f.geometry.type));
+}
+function drawTaxiSurface() {
+  if(!taxiMap||!taxiMap.isStyleLoaded())return;
+  const data=taxiSurface?.geojson||taxiSurface;
+  if(!validTaxiSurface(data))return;
+  if(taxiMap.getSource("taxi-surface"))taxiMap.getSource("taxi-surface").setData(data);
+  else {
+    taxiMap.addSource("taxi-surface",{type:"geojson",data});
+    taxiMap.addLayer({id:"taxi-surface-lines",type:"line",source:"taxi-surface",filter:["in",["geometry-type"],"LineString","MultiLineString"],paint:{"line-color":"#f5bd62","line-width":3,"line-opacity":.9}});
+    taxiMap.addLayer({id:"taxi-surface-polygons",type:"line",source:"taxi-surface",filter:["in",["geometry-type"],"Polygon","MultiPolygon"],paint:{"line-color":"#74a9ff","line-width":2}});
+    taxiMap.addLayer({id:"taxi-surface-labels",type:"symbol",source:"taxi-surface",layout:{"text-field":["coalesce",["get","name"],["get","ref"],["get","taxiway"],["get","runway"],["get","label"],""],"text-size":12,"text-allow-overlap":true},paint:{"text-color":"#ffffff","text-halo-color":"#101923","text-halo-width":1.5}});
+  }
+}
+$("taxiSurfaceFile")?.addEventListener("change",async e=>{
+  const file=e.target.files?.[0];if(!file)return;
+  try{const data=JSON.parse(await file.text());const geojson=data.type==="FeatureCollection"?data:data.geojson;if(!validTaxiSurface(geojson))throw new Error("Expected GeoJSON FeatureCollection with airport surface features.");
+    const airport=String(data.airport||data.metadata?.airport||$("taxiAirport").value||"").toUpperCase();
+    const airac=String(data.airac||data.metadata?.airac||"Unspecified");
+    taxiSurface={airport,airac,geojson};write(TAXI_SURFACE_KEY,taxiSurface);if(airport)$("taxiAirport").value=airport;
+    $("taxiSurfaceStatus").textContent="Surface data loaded · "+(airport||"Airport unspecified")+" · AIRAC "+airac+" · "+geojson.features.length+" features. Feature labels are read verbatim.";
+    drawTaxiSurface();toast("Airport surface data imported.");
+  }catch(err){$("taxiSurfaceStatus").textContent="Import failed: "+err.message;}
+});
+$("clearTaxiSurface")?.addEventListener("click",()=>{taxiSurface=null;write(TAXI_SURFACE_KEY,null);if(taxiMap?.getSource("taxi-surface"))taxiMap.removeLayer("taxi-surface-labels"),taxiMap.removeLayer("taxi-surface-polygons"),taxiMap.removeLayer("taxi-surface-lines"),taxiMap.removeSource("taxi-surface");$("taxiSurfaceStatus").textContent="Surface data cleared. No taxiway names or geometry are available.";});
 function renderTaxi() {
   const state=$("taxiState"), stats=$("taxiStats"), host=$("taxiMap"); if(!state||!host)return;
   const d=efbLive; state.textContent=d?"SimConnect live":"Waiting for simulator";state.className="chip"+(d?" ok":" warn");
   stats.replaceChildren(...(d?[stat("Latitude",Number(d.latitude).toFixed(5)),stat("Longitude",Number(d.longitude).toFixed(5)),stat("Heading",nf((d.headingTrue+360)%360)+"°"),stat("Ground speed",nf(d.groundSpeedKt)+" kt"),stat("Ground state",d.onGround?"On surface":"Airborne")]:[stat("Position","Unavailable"),stat("Connection","Connect in Simulator link")]));
   if(!window.maplibregl){host.textContent="Map library unavailable. Check internet access or vendor map assets.";return;}
-  if(!taxiMap){host.replaceChildren();taxiMap=new maplibregl.Map({container:host,style:"https://tiles.openfreemap.org/styles/dark",center:[80.17,13.08],zoom:10});taxiMap.addControl(new maplibregl.NavigationControl({showCompass:true}));taxiMap.on("error",()=>{const note=$("taxiNotice");if(note)note.textContent="Map tiles/style could not load. Verify internet access; live SimConnect position remains available in the data panel.";});}
+  if(!taxiMap){host.replaceChildren();taxiMap=new maplibregl.Map({container:host,style:"https://tiles.openfreemap.org/styles/dark",center:[80.17,13.08],zoom:10});taxiMap.addControl(new maplibregl.NavigationControl({showCompass:true}));taxiMap.on("error",()=>{const note=$("taxiNotice");if(note)note.textContent="Map tiles/style could not load. Verify internet access; live SimConnect position remains available in the data panel.";});taxiMap.on("load",drawTaxiSurface);}
   if(d&&Number.isFinite(d.latitude)&&Number.isFinite(d.longitude)){const pos=[d.longitude,d.latitude];if(!taxiMarker){taxiMap.setCenter(pos);taxiMap.setZoom(13);taxiMarker=new maplibregl.Marker({color:"#5cd6e8"}).setLngLat(pos).addTo(taxiMap);}else taxiMarker.setLngLat(pos);}
-  setTimeout(()=>taxiMap?.resize(),80);
+  drawTaxiSurface();\n  setTimeout(()=>taxiMap?.resize(),80);
 }
-$("taxiAirport").addEventListener("change",()=>{const code=$("taxiAirport").value.trim().toUpperCase();if(code)toast("Airport set to "+code+". Surface diagram data is not connected yet.");});
+$("taxiAirport").addEventListener("change",()=>{const code=$("taxiAirport").value.trim().toUpperCase();if(code){if(taxiSurface?.airport&&taxiSurface.airport!==code)$("taxiSurfaceStatus").textContent="Imported surface data is for "+taxiSurface.airport+", not "+code+". Please load matching airport data.";else toast("Airport set to "+code+". Import matching scenery surface GeoJSON to display exact labels.");}});
 $("taxiMode").addEventListener("change",()=>{ $("taxiNotice").textContent=$("taxiMode").value==="airport"?"Airport overview mode is a general map context only; no taxiway or runway geometry database is loaded.":"Own-aircraft position is displayed from SimConnect telemetry.";});
 renderIntelligence();renderTaxi();
 
