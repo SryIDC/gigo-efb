@@ -121,28 +121,40 @@ function plannedPoints() {
 }
 function routeMap() {
   const points = plannedPoints();
-  if (points.length < 2) return empty("Import a SimBrief OFP to display your route on the OpenStreetMap map.");
-  const host = h("div", { className: "osm-route-map", role: "region", "aria-label": "OpenStreetMap route map" });
+  if (points.length < 2) return empty("Import a SimBrief OFP to display your route on the OpenMapTiles / OpenStreetMap map.");
+  const host = h("div", { className: "osm-route-map", role: "region", "aria-label": "OpenMapTiles route map" });
   const mapNode = h("div", { className: "osm-map-canvas" });
-  const attribution = h("div", { className: "osm-map-credit" }, "© OpenStreetMap contributors · Route data from SimBrief");
+  const attribution = h("div", { className: "osm-map-credit" }, "Map tiles © OpenFreeMap · © OpenStreetMap contributors · Route from SimBrief");
   host.append(mapNode, attribution);
   const init = () => {
-    if (!window.L || !mapNode.isConnected) return;
-    const map = L.map(mapNode, { zoomControl: true, scrollWheelZoom: true, attributionControl: true });
-    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
-      maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
-    }).addTo(map);
-    const latlngs = points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon)).map(p => [p.lat, p.lon]);
-    if (latlngs.length < 2) { mapNode.textContent = "Route coordinates are unavailable."; return; }
-    L.polyline(latlngs, { color: "#56d4e7", weight: 3, opacity: .9, smoothFactor: 1 }).addTo(map);
-    points.forEach((p, i) => {
-      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
-      const endpoint = i === 0 || i === points.length - 1;
-      L.circleMarker([p.lat, p.lon], { radius: endpoint ? 6 : 3, color: "#56d4e7", weight: 2, fillColor: "#0b1520", fillOpacity: 1 })
-        .bindTooltip(String(p.ident || ""), { direction: "top", offset: [0, -4] }).addTo(map);
+    if (!window.maplibregl || !mapNode.isConnected) return;
+    const coords = points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon)).map(p => [p.lon, p.lat]);
+    if (coords.length < 2) { mapNode.textContent = "Route coordinates are unavailable."; return; }
+    const map = new maplibregl.Map({
+      container: mapNode, style: "https://tiles.openfreemap.org/styles/dark",
+      center: coords[0], zoom: 3, attributionControl: { compact: true }
     });
-    map.fitBounds(L.latLngBounds(latlngs).pad(.18), { maxZoom: 6 });
-    setTimeout(() => map.invalidateSize(), 100);
+    map.addControl(new maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
+    map.on("load", () => {
+      map.addSource("simbrief-route", { type: "geojson", data: {
+        type: "FeatureCollection", features: [{ type: "Feature", geometry: { type: "LineString", coordinates: coords }, properties: {} }]
+      }});
+      map.addLayer({ id: "simbrief-route-line", type: "line", source: "simbrief-route", paint: { "line-color": "#56d4e7", "line-width": 3, "line-opacity": .92 } });
+      map.addSource("simbrief-waypoints", { type: "geojson", data: {
+        type: "FeatureCollection", features: points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon)).map((p, i) => ({
+          type: "Feature", geometry: { type: "Point", coordinates: [p.lon, p.lat] }, properties: { ident: String(p.ident || ""), endpoint: i === 0 || i === points.length - 1 }
+        }))
+      }});
+      map.addLayer({ id: "simbrief-waypoint-points", type: "circle", source: "simbrief-waypoints", paint: {
+        "circle-radius": ["case", ["get", "endpoint"], 5, 3], "circle-color": "#0b1520", "circle-stroke-color": "#56d4e7", "circle-stroke-width": 2
+      }});
+      map.addLayer({ id: "simbrief-waypoint-labels", type: "symbol", source: "simbrief-waypoints", layout: {
+        "text-field": ["get", "ident"], "text-size": 10, "text-offset": [0, 1.2], "text-allow-overlap": false
+      }, paint: { "text-color": "#d9edf4", "text-halo-color": "#0b1520", "text-halo-width": 1 }});
+      map.fitBounds(coords.reduce((bounds, point) => bounds.extend(point), new maplibregl.LngLatBounds(coords[0], coords[0])), { padding: 32, maxZoom: 6 });
+      setTimeout(() => map.resize(), 120);
+    });
+    map.on("error", event => { if (event.error) console.warn("Route map:", event.error.message); });
   };
   setTimeout(init, 0);
   return host;
