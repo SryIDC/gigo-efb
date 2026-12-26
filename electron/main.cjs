@@ -1,18 +1,19 @@
-const { app, BrowserWindow, shell, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, shell, dialog, ipcMain, session } = require("electron");
 const { spawn } = require("node:child_process");
 const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
+const { createSimBridge } = require("./sim.cjs");
 const fs = require("node:fs");
 
 const OAUTH_PROTOCOL = "flightdeck";
 let mainWindow = null;
 let pendingOAuthUrl = null;
 let latestBuildVersion = null;
-const simPathFile = path.join(app.getPath("userData"), "msfs-path.json");
+const appPathFile = path.join(app.getPath("userData"), "app-paths.json");
 
-function readSimPath() {
-  try { return JSON.parse(fs.readFileSync(simPathFile, "utf8")).path || ""; }
-  catch { return ""; }
+function readAppPaths() {
+  try { return JSON.parse(fs.readFileSync(appPathFile, "utf8")); }
+  catch { return {}; }
 }
 
 function handleOAuthUrl(rawUrl) {
@@ -24,9 +25,6 @@ function handleOAuthUrl(rawUrl) {
   }
   if (!mainWindow.webContents.getURL().includes("auth.html")) {
     mainWindow.loadFile(path.join(__dirname, "..", "auth.html"));
-    mainWindow.webContents.once("did-finish-load", () => {
-      if (pendingOAuthUrl) mainWindow.webContents.send("flightdeck:oauth-callback", pendingOAuthUrl);
-    });
   } else {
     mainWindow.webContents.send("flightdeck:oauth-callback", rawUrl);
     pendingOAuthUrl = null;
@@ -56,21 +54,62 @@ app.on("second-instance", (_event, commandLine) => {
   }
 });
 
-ipcMain.handle("flightdeck:sim-path-get", () => readSimPath());
-ipcMain.handle("flightdeck:sim-path-set", async () => {
-  const result = await dialog.showOpenDialog({ title: "Locate Microsoft Flight Simulator 2024", properties: ["openFile"], filters: [{ name: "Applications", extensions: ["exe"] }] });
+// Store and Xbox installs block direct access to FlightSimulator2024.exe, so the
+// simulator is started through Windows or Steam instead of by file path.
+ipcMain.handle("flightdeck:sim-launch", async (_event, edition) => {
+  if (process.platform !== "win32") return { error: "MSFS 2024 can only be started on Windows." };
+  try {
+    if (edition === "steam") await shell.openExternal("steam://rungameid/2537590");
+    else spawn("explorer.exe", ["shell:AppsFolder\\Microsoft.Limitless_8wekyb3d8bbwe!App"], { detached: true, stdio: "ignore" }).on("error", () => {}).unref();
+    return { ok: true };
+  } catch (error) { return { error: error.message }; }
+});
+
+const COMPANIONS = { chaseplane: "ChasePlane", vpilot: "vPilot", simlink: "Navigraph Simlink" };
+function companionPath(key) {
+  if (!COMPANIONS[key]) return "";
+  const chosen = readAppPaths()[key];
+  if (chosen || key !== "simlink") return chosen || "";
+  return [
+    [process.env.ProgramFiles, "Navigraph", "Simlink"],
+    [process.env.LOCALAPPDATA, "Programs", "Navigraph Simlink"],
+    [process.env.LOCALAPPDATA, "Navigraph", "Simlink"]
+  ].filter(([root]) => root).map(parts => path.join(...parts, "Simlink.exe")).find(file => fs.existsSync(file)) || "";
+}
+ipcMain.handle("flightdeck:app-path", (_event, key) => companionPath(key));
+ipcMain.handle("flightdeck:app-choose", async (_event, key) => {
+  if (!COMPANIONS[key]) return { error: "Unknown program." };
+  const result = await dialog.showOpenDialog({ title: "Choose " + COMPANIONS[key], properties: ["openFile"], filters: [{ name: "Programs and shortcuts", extensions: ["exe", "lnk"] }] });
   if (result.canceled || !result.filePaths[0]) return { cancelled: true };
-  const selected = result.filePaths[0];
-  if (!/FlightSimulator\.exe$/i.test(path.basename(selected))) return { error: "Select the MSFS 2024 FlightSimulator.exe file." };
-  fs.writeFileSync(simPathFile, JSON.stringify({ path: selected }), "utf8");
-  return { path: selected };
+  fs.writeFileSync(appPathFile, JSON.stringify({ ...readAppPaths(), [key]: result.filePaths[0] }), "utf8");
+  return { ok: true };
 });
-ipcMain.handle("flightdeck:sim-launch", () => {
-  const exe = readSimPath();
-  if (!exe) return { error: "Connect the MSFS 2024 executable path in Settings first." };
-  try { spawn(exe, [], { detached: true, stdio: "ignore" }).unref(); return { ok: true }; }
-  catch (error) { return { error: error.message }; }
+ipcMain.handle("flightdeck:app-launch", async (_event, key) => {
+  const file = companionPath(key);
+  if (!file) return { error: "Choose the program first." };
+  const error = await shell.openPath(file);
+  return error ? { error } : { ok: true };
 });
+
+// Third-party sites get their own window with no access to the app bridge.
+const SITES = { navigraph: "https://charts.navigraph.com/", vatsimradar: "https://vatsim-radar.com/" };
+const siteWindows = {};
+ipcMain.handle("flightdeck:open-site", (_event, key) => {
+  if (!SITES[key]) return { error: "Unknown site." };
+  if (siteWindows[key] && !siteWindows[key].isDestroyed()) { siteWindows[key].focus(); return { ok: true }; }
+  const win = new BrowserWindow({ width: 1280, height: 860, autoHideMenuBar: true, backgroundColor: "#0d1117",
+    webPreferences: { partition: "persist:" + key, contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  siteWindows[key] = win;
+  win.loadURL(SITES[key]);
+  return { ok: true };
+});
+
+// The desktop app has no /api server, so these requests run in the main process.
+const upstream = () => import("../lib/upstream.mjs");
+ipcMain.handle("flightdeck:simbrief", async (_event, params) => (await upstream()).simbrief(params || {}));
+ipcMain.handle("flightdeck:weather", async (_event, params) => (await upstream()).weather(params || {}));
+ipcMain.handle("flightdeck:vatsim", async (_event, params) => (await upstream()).vatsim(params || {}));
+
 function broadcastBuildInfo() {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion });
 }
@@ -84,97 +123,47 @@ ipcMain.handle("flightdeck:update-download", () => app.isPackaged ? autoUpdater.
 ipcMain.handle("flightdeck:update-install", () => { if (app.isPackaged) autoUpdater.quitAndInstall(); });
 
 
-// MSFS SimConnect telemetry bridge (MSFS 2020/2024 compatible protocol).
-let simConnectHandle = null;
-let simConnectStatus = { connected: false, state: "disconnected", message: "MSFS not connected", data: null };
-let simConnectOpen = null;
-function publishSimConnectStatus() {
-  for (const win of BrowserWindow.getAllWindows()) {
-    if (!win.isDestroyed()) win.webContents.send("flightdeck:simconnect-status", simConnectStatus);
-  }
-}
-function disconnectSimConnect(message = "Disconnected") {
-  try { simConnectHandle?.close?.(); } catch {}
-  simConnectHandle = null;
-  simConnectOpen = null;
-  simConnectStatus = { connected: false, state: "disconnected", message, data: simConnectStatus.data };
-  publishSimConnectStatus();
-}
-ipcMain.handle("flightdeck:simconnect-status", () => simConnectStatus);
-ipcMain.handle("flightdeck:simconnect-connect", async () => {
-  if (simConnectHandle && simConnectStatus.connected) return simConnectStatus;
-  simConnectStatus = { connected: false, state: "connecting", message: "Connecting to Microsoft Flight Simulator…", data: simConnectStatus.data };
-  publishSimConnectStatus();
-  try {
-    const { open, Protocol, SimConnectDataType, SimConnectConstants, SimConnectPeriod } = await import("node-simconnect");
-    const proto = Protocol.SunRise ?? Protocol.KittyHawk ?? Protocol.FSX_SP2;
-    const session = await open("FLIGHTDECK EFB", proto);
-    simConnectOpen = session;
-    simConnectHandle = session.handle;
-    const h = session.handle;
-    const def = 6100, req = 6101;
-    const fields = [
-      ["PLANE LATITUDE", "degrees", SimConnectDataType.FLOAT64],
-      ["PLANE LONGITUDE", "degrees", SimConnectDataType.FLOAT64],
-      ["PLANE ALTITUDE", "feet", SimConnectDataType.FLOAT64],
-      ["PLANE HEADING DEGREES TRUE", "degrees", SimConnectDataType.FLOAT64],
-      ["GROUND VELOCITY", "knots", SimConnectDataType.FLOAT64],
-      ["AIRSPEED INDICATED", "knots", SimConnectDataType.FLOAT64],
-      ["VERTICAL SPEED", "feet per minute", SimConnectDataType.FLOAT64],
-      ["SIM ON GROUND", "bool", SimConnectDataType.INT32],
-      ["ATC ID", "", SimConnectDataType.STRING32]
-    ];
-    fields.forEach(([name, units, type], i) => h.addToDataDefinition(def, name, units, type, 0, i));
-    h.requestDataOnSimObject(req, def, SimConnectConstants.OBJECT_ID_USER, SimConnectPeriod.SECOND, 0, 0, 0, 0);
-    h.on("simObjectData", packet => {
-      if (packet.requestID !== req) return;
-      try {
-        const b = packet.data;
-        const data = {
-          latitude: b.readFloat64(), longitude: b.readFloat64(), altitudeFt: b.readFloat64(),
-          headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), indicatedAirspeedKt: b.readFloat64(),
-          verticalSpeedFpm: b.readFloat64(), onGround: !!b.readInt32(), callsign: b.readString(32).replace(/\\0/g, "").trim(),
-          updatedAt: new Date().toISOString()
-        };
-        simConnectStatus = { connected: true, state: "connected", message: "Connected to MSFS SimConnect", data };
-        publishSimConnectStatus();
-      } catch (e) { console.error("SimConnect telemetry parse error", e); }
-    });
-    h.on("quit", () => disconnectSimConnect("MSFS closed the SimConnect session"));
-    h.on("close", () => disconnectSimConnect("SimConnect connection closed"));
-    h.on("exception", e => { simConnectStatus.message = "SimConnect exception: " + (e?.message || "unknown"); publishSimConnectStatus(); });
-    simConnectStatus = { connected: true, state: "connected", message: "SimConnect session opened; waiting for telemetry", data: simConnectStatus.data };
-    publishSimConnectStatus();
-    return simConnectStatus;
-  } catch (error) {
-    simConnectStatus = { connected: false, state: "error", message: error.message || "Unable to connect. Start MSFS 2024 and try again.", data: simConnectStatus.data };
-    publishSimConnectStatus();
-    return simConnectStatus;
-  }
+// MSFS SimConnect telemetry for the user's own aircraft.
+const simBridge = createSimBridge(status => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("flightdeck:simconnect-status", status);
 });
-ipcMain.handle("flightdeck:simconnect-disconnect", () => { disconnectSimConnect("Disconnected by user"); return simConnectStatus; });
+ipcMain.handle("flightdeck:simconnect-status", () => simBridge.status());
+ipcMain.handle("flightdeck:simconnect-connect", () => simBridge.connect());
+ipcMain.handle("flightdeck:simconnect-disconnect", () => simBridge.disconnect());
 
-// Navigraph Simlink is an independently installed subscription app. FLIGHTDECK can
-// start it and report whether its Windows process is running; Charts owns its live map.
-const simlinkCandidates = [
-  path.join(process.env.ProgramFiles || "C:\\Program Files", "Navigraph", "Simlink", "Simlink.exe"),
-  path.join(process.env.LOCALAPPDATA || "", "Programs", "Navigraph Simlink", "Simlink.exe"),
-  path.join(process.env.LOCALAPPDATA || "", "Navigraph", "Simlink", "Simlink.exe")
-];
-ipcMain.handle("flightdeck:simlink-status", async () => {
+// Navigraph Simlink is a separate app; only report whether its process is running.
+ipcMain.handle("flightdeck:simlink-status", () => new Promise(resolve => {
+  if (process.platform !== "win32") return resolve({ running: false });
+  const child = spawn("tasklist.exe", ["/fo", "csv", "/nh"], { windowsHide: true });
+  let out = "";
+  child.stdout.on("data", d => (out += d));
+  child.on("error", () => resolve({ running: false }));
+  child.on("close", () => resolve({ running: /^"[^"]*simlink[^"]*"/im.test(out) }));
+}));
+
+// VATSIM sign-in happens on the web deployment, in its own window and cookie jar.
+const VATSIM_ORIGIN = "https://gigo-efb.iniyan-at2k7.workers.dev";
+const vatsimSession = () => session.fromPartition("persist:vatsim");
+async function vatsimAccount() {
   try {
-    const { stdout } = await new Promise((resolve, reject) => {
-      const child = spawn("powershell.exe", ["-NoProfile", "-Command", "Get-Process -ErrorAction SilentlyContinue | Where-Object { $_.ProcessName -match 'Simlink' } | Select-Object -ExpandProperty ProcessName"], { windowsHide: true });
-      let stdout = ""; child.stdout.on("data", d => stdout += d); child.on("error", reject); child.on("close", code => resolve({ stdout, code }));
-    });
-    return { running: !!stdout.trim(), process: stdout.trim(), executable: simlinkCandidates.find(fs.existsSync) || null };
-  } catch { return { running: false, process: "", executable: simlinkCandidates.find(fs.existsSync) || null }; }
-});
-ipcMain.handle("flightdeck:simlink-launch", async () => {
-  const exe = simlinkCandidates.find(fs.existsSync);
-  if (!exe) return { ok: false, error: "Navigraph Simlink was not found. Install it from Navigraph and sign in with your Unlimited subscription." };
-  try { spawn(exe, [], { detached: true, stdio: "ignore" }).unref(); return { ok: true, executable: exe }; }
-  catch (error) { return { ok: false, error: error.message }; }
+    const res = await vatsimSession().fetch(VATSIM_ORIGIN + "/api/vatsim/oauth/me", { credentials: "include", cache: "no-store" });
+    return await res.json();
+  } catch { return { configured: false, connected: false }; }
+}
+ipcMain.handle("flightdeck:vatsim-account", vatsimAccount);
+ipcMain.handle("flightdeck:vatsim-login", () => new Promise(resolve => {
+  const win = new BrowserWindow({ width: 520, height: 760, autoHideMenuBar: true, backgroundColor: "#0d1117",
+    webPreferences: { partition: "persist:vatsim", contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  win.webContents.on("did-navigate", (_event, url, code) => {
+    if (code === 200 && url.startsWith(VATSIM_ORIGIN + "/api/vatsim/oauth/callback")) win.close();
+  });
+  win.on("closed", () => resolve(vatsimAccount()));
+  win.loadURL(VATSIM_ORIGIN + "/api/vatsim/oauth/start").catch(() => {});
+}));
+ipcMain.handle("flightdeck:vatsim-logout", async () => {
+  try { await vatsimSession().fetch(VATSIM_ORIGIN + "/api/vatsim/oauth/logout", { method: "POST", credentials: "include" }); } catch {}
+  await vatsimSession().clearStorageData();
+  return vatsimAccount();
 });
 
 function createWindow(openAuth = false) {
@@ -190,6 +179,12 @@ function createWindow(openAuth = false) {
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
     if (url.startsWith("https://") || url.startsWith("http://")) shell.openExternal(url);
     return { action: "deny" };
+  });
+  // Only local app pages may load in the window, which holds the preload bridge.
+  mainWindow.webContents.on("will-navigate", (event, url) => {
+    if (url.startsWith("file://")) return;
+    event.preventDefault();
+    if (url.startsWith("https://")) shell.openExternal(url);
   });
   mainWindow.webContents.on("did-finish-load", () => {
     if (pendingOAuthUrl && mainWindow && !mainWindow.isDestroyed()) {
@@ -227,4 +222,5 @@ else {
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 }
+app.on("will-quit", () => simBridge.disconnect());
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

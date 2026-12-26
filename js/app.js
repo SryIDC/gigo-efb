@@ -1,0 +1,700 @@
+import { decodeMetar } from "./metar.js";
+import { parseOfp } from "./ofp.js";
+import { profiles, profileFor } from "./checklists.js";
+import { startRadar, stopRadar, setOwnAircraft, setPlannedRoute } from "./radar.js";
+
+const $ = id => document.getElementById(id);
+/** Builds elements with text nodes only, so stored or remote text is never parsed as HTML. */
+function h(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
+  return node;
+}
+const desktop = window.flightdeckBuildInfo;
+
+const KEYS = {
+  prefs: "flightdeck.efb.preferences.v1", ready: "flightdeck.efb.checklist.v1", tools: "flightdeck.tools.v1",
+  ofp: "flightdeck.simbrief.ofp.v1", pilot: "flightdeck.simbrief.userid.v1", user: "flightdeck.simbrief.user.v1", static: "flightdeck.simbrief.staticid.v1",
+  edition: "flightdeck.msfs.edition.v1"
+};
+function read(key, fallback) {
+  try { const v = JSON.parse(localStorage.getItem(key)); return v ?? fallback; } catch { return fallback; }
+}
+function readText(key) { try { return localStorage.getItem(key) || ""; } catch { return ""; } }
+function write(key, value) {
+  try { localStorage.setItem(key, typeof value === "string" ? value : JSON.stringify(value)); }
+  catch { toast("This browser is blocking local storage, so changes will not be saved."); }
+}
+
+const emptyFlight = () => ({ dep: "", arr: "", altn: "", callsign: "", aircraft: "", cruise: "", route: "" });
+const defaultPrefs = { accent: "#5cd6e8", compact: false, reduceMotion: false, clockMode: "UTC" };
+let prefs = { ...defaultPrefs, ...read(KEYS.prefs, {}) };
+// Colours saved by the previous version map to the new palette.
+prefs.accent = { "#70d4e4": "#5cd6e8", "#78aaff": "#74a9ff", "#70d7a3": "#5fd6a0", "#f4bd70": "#f5bd62" }[prefs.accent] || prefs.accent;
+const db = { history: [], checks: {}, radio: [], profile: {}, custom: [], ...read(KEYS.tools, {}) };
+let flight = { ...emptyFlight(), ...db.flight };
+let ofp = null, rawOfp = null;
+const wx = new Map();
+const save = () => write(KEYS.tools, { ...db, flight });
+
+let toastTimer;
+function toast(message) {
+  const node = $("toast");
+  node.textContent = message; node.hidden = false;
+  clearTimeout(toastTimer); toastTimer = setTimeout(() => (node.hidden = true), 3200);
+}
+function download(name, value) {
+  const url = URL.createObjectURL(new Blob([JSON.stringify(value, null, 2)], { type: "application/json" }));
+  h("a", { href: url, download: name }).click();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+// ---------- formatting ----------
+const nf = n => (n === null || n === undefined ? "—" : Math.round(n).toLocaleString("en-US"));
+const duration = s => (s === null || s === undefined ? "—" : `${Math.floor(s / 3600)}h ${String(Math.round(s / 60) % 60).padStart(2, "0")}m`);
+const zulu = d => (d ? `${d.toISOString().slice(11, 16)}Z` : "—");
+const stat = (label, value) => h("div", { className: "stat" }, h("small", {}, label), h("b", {}, String(value || "—")));
+const card = (title, ...body) => h("article", { className: "card" }, title && h("h2", {}, title), ...body);
+const empty = message => h("div", { className: "empty" }, message);
+
+// ---------- navigation ----------
+const pageIds = [...document.querySelectorAll("section.page[data-title]")].map(s => s.id.slice(5));
+function show(name) {
+  const page = pageIds.includes(name) ? name : "overview";
+  for (const id of pageIds) $(`page-${id}`).hidden = id !== page;
+  document.querySelectorAll(".sidebar [data-page]").forEach(b => {
+    b.classList.toggle("active", b.dataset.page === page);
+    if (b.dataset.page === page) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
+  });
+  $("title").textContent = $(`page-${page}`).dataset.title;
+  if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
+  if (page === "weather" || page === "overview") loadFlightWeather();
+  if (page === "radar") { startRadar(api); loadVatsimAccount(); } else stopRadar();
+  window.scrollTo(0, 0);
+}
+document.querySelectorAll(".sidebar [data-page]").forEach(b => (b.onclick = () => show(b.dataset.page)));
+document.querySelectorAll("[data-go]").forEach(b => (b.onclick = () => show(b.dataset.go)));
+window.addEventListener("hashchange", () => show(location.hash.slice(1)));
+
+// ---------- flight ----------
+const fieldIds = Object.keys(emptyFlight());
+function fillForm() {
+  for (const id of fieldIds) $(id).value = flight[id] ?? "";
+}
+function formFlight() {
+  const f = Object.fromEntries(fieldIds.map(id => [id, $(id).value.trim()]));
+  for (const id of ["dep", "arr", "altn"]) f[id] = f[id].toUpperCase();
+  return f;
+}
+function setFlight(next) {
+  const changedRoute = ofp && (next.dep !== ofp.origin.icao || next.arr !== ofp.destination.icao);
+  if (changedRoute) clearOfp();
+  flight = { ...emptyFlight(), ...next };
+  save(); fillForm(); renderFlight(); loadFlightWeather();
+}
+
+function renderFlight() {
+  const side = (code, name) => h("div", {}, h("div", { className: "code" }, code || "––––"), h("div", { className: "muted" }, name || ""));
+  $("subtitle").textContent = flight.dep && flight.arr ? `${flight.callsign || "Flight"} · ${flight.dep} to ${flight.arr}` : "No flight loaded";
+  const hero = [
+    h("div", { className: "row between" }, h("h2", {}, "Current flight"), h("span", { className: `chip${ofp ? " ok" : ""}` }, ofp ? "From SimBrief" : "Entered manually")),
+    h("div", { className: "hero" }, side(flight.dep, ofp?.origin.name), h("div", { className: "path" }, "✈"), side(flight.arr, ofp?.destination.name)),
+    h("div", { className: "stats" },
+      stat("Callsign", flight.callsign), stat("Aircraft", flight.aircraft),
+      stat("Cruise", flight.cruise ? `${nf(+flight.cruise)} ft` : ""),
+      stat("Distance", ofp?.distanceNm ? `${nf(ofp.distanceNm)} NM` : ""),
+      stat("Flight time", ofp ? duration(ofp.enrouteSec) : ""),
+      stat("Block fuel", ofp?.fuel.Block !== null && ofp ? `${nf(ofp.fuel.Block)} ${ofp.units}` : ""),
+      stat("Departs", ofp ? zulu(ofp.departs) : ""))
+  ];
+  if (!flight.dep && !flight.arr) hero.push(h("div", { className: "row" }, h("button", { className: "btn primary", onclick: () => show("flight") }, "Import from SimBrief")));
+  $("hero").replaceChildren(...hero);
+  $("routeMap").replaceChildren(routeMap());
+  $("chartMap").replaceChildren(routeMap());
+  renderOfp(); renderReadiness(); matchChecklist(); setPlannedRoute(plannedPoints());
+}
+
+function plannedPoints() {
+  return (ofp ? [{ ...ofp.origin, ident: ofp.origin.icao }, ...ofp.fixes, { ...ofp.destination, ident: ofp.destination.icao }] : [])
+    .filter(p => p.lat !== null && p.lon !== null);
+}
+function routeMap() {
+  const points = plannedPoints();
+  if (points.length < 2) return empty("Import a SimBrief OFP to plot your route.");
+  // Unwrap longitudes so routes crossing the date line stay continuous.
+  const lons = [];
+  for (const p of points) {
+    let lon = p.lon;
+    if (lons.length) lon += 360 * Math.round((lons.at(-1) - lon) / 360);
+    lons.push(lon);
+  }
+  const W = 800, H = 380, pad = 50;
+  const k = Math.cos((points.reduce((a, p) => a + p.lat, 0) / points.length) * Math.PI / 180) || 1;
+  const xs = lons.map(l => l * k), ys = points.map(p => -p.lat);
+  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  const scale = Math.min((W - 2 * pad) / ((maxX - minX) || 1), (H - 2 * pad) / ((maxY - minY) || 1));
+  const xy = i => [W / 2 + (xs[i] - (minX + maxX) / 2) * scale, H / 2 + (ys[i] - (minY + maxY) / 2) * scale];
+  const svg = (tag, attrs, content) => {
+    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
+    for (const [a, v] of Object.entries(attrs)) node.setAttribute(a, v);
+    if (content) node.textContent = content;
+    return node;
+  };
+  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "map", role: "img", "aria-label": `Route from ${flight.dep} to ${flight.arr}` });
+  for (let x = 80; x < W; x += 80) root.append(svg("line", { x1: x, y1: 0, x2: x, y2: H, class: "grid" }));
+  for (let y = 76; y < H; y += 76) root.append(svg("line", { x1: 0, y1: y, x2: W, y2: y, class: "grid" }));
+  root.append(svg("polyline", { points: points.map((_, i) => xy(i).join(",")).join(" ") }));
+  points.forEach((p, i) => {
+    const [x, y] = xy(i), end = i === 0 || i === points.length - 1;
+    const dot = svg("circle", { cx: x, cy: y, r: end ? 6 : 3 });
+    dot.append(svg("title", {}, p.ident));
+    root.append(dot);
+    if (end) root.append(svg("text", { x: Math.min(x + 10, W - 45), y: Math.max(y - 10, 16) }, p.ident));
+  });
+  return root;
+}
+
+// ---------- SimBrief ----------
+function renderOfp() {
+  const view = $("ofpView");
+  view.hidden = !ofp;
+  if (!ofp) return view.replaceChildren();
+  const amounts = group => h("div", { className: "stats" }, Object.entries(group).map(([k, v]) => stat(k, v === null ? "—" : `${nf(v)} ${ofp.units}`)));
+  const half = node => { node.classList.add("span-6"); return node; };
+  view.replaceChildren(
+    card("Operational flight plan",
+      h("div", { className: "stats" },
+        stat("Departure runway", ofp.origin.runway), stat("Arrival runway", ofp.destination.runway), stat("Alternate", ofp.alternate.icao),
+        stat("Registration", ofp.registration), stat("Passengers", nf(ofp.passengers)), stat("Cost index", ofp.costIndex),
+        stat("Off blocks", zulu(ofp.departs)), stat("On blocks", zulu(ofp.arrives)), stat("Block time", duration(ofp.blockSec)),
+        stat("Generated", ofp.generated ? ofp.generated.toISOString().slice(0, 16).replace("T", " ") + "Z" : "")),
+      h("div", { className: "raw" }, ofp.route || "No route in this OFP"),
+      h("div", { className: "row" },
+        h("button", { className: "btn", onclick: () => download("flightdeck-simbrief-ofp.json", rawOfp) }, "Export JSON"),
+        h("button", { className: "btn", onclick: () => { clearOfp(); renderFlight(); } }, "Clear imported plan"))),
+    half(card("Fuel", amounts(ofp.fuel))),
+    half(card("Weights", amounts(ofp.weights))),
+    card("Navigation log", ofp.fixes.length
+      ? h("div", { className: "table" }, h("table", {},
+          h("thead", {}, h("tr", {}, ["Waypoint", "Airway", "Altitude ft", "Leg NM", "Elapsed", `Fuel ${ofp.units}`].map(t => h("th", {}, t)))),
+          h("tbody", {}, ofp.fixes.map(f => h("tr", {}, [f.ident, f.airway, nf(f.altitudeFt), nf(f.distanceNm), duration(f.elapsedSec), nf(f.fuelOnBoard)].map(v => h("td", {}, v || "—")))))))
+      : empty("This OFP has no navigation log."))
+  );
+}
+
+function clearOfp() {
+  ofp = rawOfp = null;
+  try { localStorage.removeItem(KEYS.ofp); } catch {}
+}
+function useOfp(data) {
+  ofp = parseOfp(data); rawOfp = data;
+  write(KEYS.ofp, data);
+}
+function importOfp(data) {
+  const next = parseOfp(data);
+  // A different route is a new flight, so the earlier readiness checks no longer apply.
+  if (next.origin.icao !== flight.dep || next.destination.icao !== flight.arr) ready.reset();
+  useOfp(data);
+  flight = {
+    dep: ofp.origin.icao, arr: ofp.destination.icao, altn: ofp.alternate.icao,
+    callsign: ofp.callsign, aircraft: ofp.aircraft, cruise: ofp.cruiseFt ?? "", route: ofp.route
+  };
+  wx.clear();
+  ready.auto("ofp");
+  save(); fillForm(); renderFlight(); renderPerfAircraft(); loadFlightWeather();
+}
+
+async function api(name, params) {
+  if (desktop?.[name]) return desktop[name](params);
+  const res = await fetch(`/api/${name}?${new URLSearchParams(params)}`);
+  if (!res.headers.get("content-type")?.includes("json")) {
+    return { status: 503, body: { error: "This copy has no server. Use the desktop app or the Cloudflare deployment." } };
+  }
+  return { status: res.status, body: await res.json() };
+}
+
+$("sbForm").onsubmit = async event => {
+  event.preventDefault();
+  const id = $("sbId").value.trim(), status = $("sbStatus"), button = $("sbImport");
+  status.classList.remove("error");
+  if (!id) { status.textContent = "Enter your SimBrief Pilot ID first."; status.classList.add("error"); return; }
+  const isPilotId = /^\d{1,7}$/.test(id);
+  write(isPilotId ? KEYS.pilot : KEYS.user, id);
+  write(isPilotId ? KEYS.user : KEYS.pilot, "");
+  button.disabled = true; status.textContent = "Fetching your latest OFP…";
+  try {
+    const result = await api("simbrief", isPilotId ? { userid: id } : { username: id });
+    if (result.status !== 200) throw new Error(result.body.error || `Request failed (${result.status})`);
+    importOfp(result.body);
+    status.textContent = `Imported ${ofp.origin.icao} to ${ofp.destination.icao}.`;
+    toast("SimBrief OFP imported");
+  } catch (error) {
+    status.textContent = `Import failed: ${error.message}`; status.classList.add("error");
+  } finally { button.disabled = false; }
+};
+$("ofpFile").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try { importOfp(JSON.parse(await file.text())); toast("Flight plan loaded"); }
+  catch (error) { toast(error instanceof SyntaxError ? "That file is not valid JSON." : error.message); }
+  event.target.value = "";
+};
+
+function dispatchUrl(edit) {
+  const f = formFlight(), q = new URLSearchParams();
+  const values = { orig: f.dep, dest: f.arr, altn: f.altn, type: f.aircraft, callsign: f.callsign, route: f.route, fltnum: $("flightNo").value.trim(), airline: $("airline").value.trim().toUpperCase() };
+  for (const [k, v] of Object.entries(values)) if (v) q.set(k, v);
+  const [hour, minute] = $("depTime").value.split(":");
+  if (minute) { q.set("deph", hour); q.set("depm", minute); }
+  let staticId = $("staticId").value.trim();
+  if (staticId && !/^\w+$/.test(staticId)) throw new Error("Static ID can use letters, numbers and underscores only.");
+  if (!staticId) {
+    if (edit) throw new Error("Create a plan first so there is a Static ID to edit.");
+    staticId = `FLIGHTDECK_${Date.now().toString(36).toUpperCase()}`;
+    $("staticId").value = staticId;
+  }
+  write(KEYS.static, staticId);
+  q.set("static_id", staticId);
+  if (edit) { q.set("editflight", "last"); return `https://www.simbrief.com/system/dispatch.php?${q}`; }
+  q.set("newflight", "1");
+  return `https://dispatch.simbrief.com/options/custom?${q}`;
+}
+function openDispatch(edit) {
+  const f = formFlight();
+  if (!edit && (!f.dep || !f.arr || !f.aircraft)) return toast("Enter departure, arrival and aircraft type first.");
+  try { window.open(dispatchUrl(edit), "_blank", "noopener"); } catch (error) { toast(error.message); }
+}
+$("dispatch").onclick = () => openDispatch(false);
+$("editPlan").onclick = () => openDispatch(true);
+$("applyPlan").onclick = () => { setFlight(formFlight()); toast("Flight updated"); };
+$("exportPlan").onclick = () => download("flightdeck-flight.json", formFlight());
+$("saveFlight").onclick = () => {
+  const f = formFlight();
+  if (!f.dep || !f.arr) return toast("Enter a departure and arrival first.");
+  setFlight(f);
+  db.history = [{ ...f, date: new Date().toISOString() }, ...db.history].slice(0, 100);
+  save(); renderHistory(); toast("Flight saved to logbook");
+};
+$("newFlight").onclick = () => {
+  if ((flight.dep || ofp) && !confirm("Clear the current flight and readiness checks?")) return;
+  clearOfp(); wx.clear(); ready.reset(); setFlight(emptyFlight()); show("flight"); $("dep").focus();
+};
+
+// ---------- weather ----------
+function weatherCard(label, icao, entry, span) {
+  const node = card(null);
+  node.classList.add(span);
+  const data = entry?.data, metar = data?.metar ? decodeMetar(data.metar) : null;
+  node.append(h("div", { className: "row between" }, h("h2", {}, `${label} · ${icao}`), metar?.category && h("span", { className: `chip ${metar.category}` }, metar.category)));
+  if (!entry || (entry.loading && !data)) node.append(h("p", { className: "muted" }, "Loading report…"));
+  else if (entry.error) node.append(h("p", { className: "error" }, entry.error));
+  else {
+    if (metar) {
+      const t = metar.time;
+      const age = t ? reportAge(t) : null;
+      node.append(
+        h("div", { className: "raw" }, data.metar),
+        h("div", { className: "stats" },
+          stat("Wind", metar.wind), stat("Visibility", metar.visibility), stat("Cloud", metar.clouds.join(", ")),
+          stat("Temp / dew point", metar.temp === null ? "" : `${metar.temp}° / ${metar.dew ?? "—"}°C`),
+          stat("QNH", metar.qnh), stat("Weather", metar.weather.join(" "))),
+        h("p", { className: `muted${age > 90 ? " error" : ""}` }, age === null ? `Source: ${data.source}` : `Observed ${age} min ago · ${data.source}`));
+    } else node.append(h("p", { className: "muted" }, "No current METAR."));
+    if (data.taf && span !== "span-4") node.append(h("h3", {}, "TAF"), h("div", { className: "raw" }, data.taf));
+  }
+  return node;
+}
+function reportAge({ day, hour, minute }) {
+  const now = new Date();
+  let when = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), day, hour, minute);
+  if (when - now > 86400000) when = Date.UTC(now.getUTCFullYear(), now.getUTCMonth() - 1, day, hour, minute);
+  return Math.max(0, Math.round((now - when) / 60000));
+}
+
+const airports = () => [["Departure", flight.dep], ["Arrival", flight.arr], ["Alternate", flight.altn]].filter(([, c]) => /^[A-Z][A-Z0-9]{3}$/.test(c));
+let lookup = "";
+function renderWeather() {
+  const list = airports();
+  const none = () => h("article", { className: "card" }, empty("Set a flight or import from SimBrief to see its weather."));
+  $("wxFlight").replaceChildren(...(list.length ? list.map(([label, c]) => weatherCard(label, c, wx.get(c), "span-12")) : [none()]));
+  $("overviewWx").replaceChildren(...(list.length ? list.map(([label, c]) => weatherCard(label, c, wx.get(c), "span-4")) : [none()]));
+  $("wxLookup").replaceChildren(...(lookup ? [weatherCard("Lookup", lookup, wx.get(lookup), "span-12")] : []));
+  $("wxLookup").hidden = !lookup;
+}
+async function loadWeather(icao, force = false) {
+  const cached = wx.get(icao);
+  if (cached?.loading || (!force && cached?.data && Date.now() - cached.at < 5 * 60000)) return renderWeather();
+  wx.set(icao, { ...cached, loading: true }); renderWeather();
+  try {
+    const result = await api("weather", { icao });
+    wx.set(icao, result.status === 200 ? { data: result.body, at: Date.now() } : { error: result.body.error || "Weather unavailable." });
+  } catch { wx.set(icao, { error: "Could not reach the weather service." }); }
+  renderWeather();
+}
+function loadFlightWeather(force = false) {
+  renderWeather();
+  return Promise.all(airports().map(([, c]) => loadWeather(c, force)));
+}
+$("wxForm").onsubmit = event => {
+  event.preventDefault();
+  const icao = $("wxIcao").value.trim().toUpperCase();
+  if (!/^[A-Z][A-Z0-9]{3}$/.test(icao)) return toast("Enter a 4-character ICAO code.");
+  lookup = icao; loadWeather(icao, true);
+};
+$("wxRefresh").onclick = async () => {
+  if (!airports().length) return toast("Set a flight first.");
+  await loadFlightWeather(true);
+  if (airports().every(([, c]) => wx.get(c)?.data)) ready.auto("wx");
+};
+$("decodeBtn").onclick = () => {
+  const raw = $("rawMetar").value.trim();
+  if (!raw) return;
+  const m = decodeMetar(raw);
+  $("decodeOut").replaceChildren(h("div", { className: "stats" },
+    stat("Category", m.category), stat("Wind", m.wind), stat("Visibility", m.visibility), stat("Cloud", m.clouds.join(", ")),
+    stat("Temp / dew point", m.temp === null ? "" : `${m.temp}° / ${m.dew ?? "—"}°C`), stat("QNH", m.qnh), stat("Weather", m.weather.join(" "))));
+};
+
+// ---------- readiness ----------
+const readyItems = [["plan", "Flight plan reviewed"], ["wx", "Weather briefing checked"], ["perf", "Performance calculated"], ["charts", "Departure charts reviewed"], ["ofp", "SimBrief OFP imported"]];
+// Stored as a list of booleans, the same layout as the previous version.
+let readyState = readyItems.map((_, i) => !!read(KEYS.ready, [])[i]);
+const ready = {
+  set(index, value) { readyState[index] = value; write(KEYS.ready, readyState); renderReadiness(); },
+  auto(id) { this.set(readyItems.findIndex(([k]) => k === id), true); },
+  reset() { readyState = readyItems.map(() => false); write(KEYS.ready, readyState); renderReadiness(); }
+};
+function renderReadiness() {
+  const done = readyState.filter(Boolean).length;
+  $("readyCount").textContent = `${done} / ${readyItems.length}`;
+  $("readyBar").style.width = `${(done / readyItems.length) * 100}%`;
+  $("readiness").replaceChildren(...readyItems.map(([, label], i) => h("label", { className: "item" },
+    h("input", { type: "checkbox", checked: readyState[i], onchange: e => ready.set(i, e.target.checked) }), h("span", {}, label))));
+}
+
+// ---------- checklists ----------
+$("profile").replaceChildren(...Object.entries(profiles).map(([value, p]) => h("option", { value }, p.label)), h("option", { value: "custom" }, "My own items"));
+let matchedType = null;
+/** Picks the list for the flight's aircraft, but only when the aircraft changes. */
+function matchChecklist() {
+  if (flight.aircraft !== matchedType) {
+    matchedType = flight.aircraft;
+    $("profile").value = profileFor(flight.aircraft);
+  }
+  renderChecks();
+}
+function tickBox(key, ...label) {
+  return h("label", { className: "item" }, h("input", { type: "checkbox", checked: !!db.checks[key], onchange: e => { db.checks[key] = e.target.checked; save(); renderChecks(); } }), ...label);
+}
+function renderChecks() {
+  const profile = $("profile").value;
+  const open = new Set([...$("checkItems").querySelectorAll("details[open]")].map(d => d.dataset.key));
+  let done = 0, total = 0;
+  if (profile === "custom") {
+    total = db.custom.length;
+    done = db.custom.filter((_, i) => db.checks[`custom${i}`]).length;
+    $("checkItems").replaceChildren(...(total ? db.custom.map((text, i) => tickBox(`custom${i}`, h("span", {}, text),
+      h("button", { className: "btn small", type: "button", onclick: () => removeCustom(i) }, "Remove")))
+      : [empty("No items yet. Add one below.")]));
+  } else {
+    const first = !$("checkItems").querySelector(`details[data-key^="${profile}:"]`);
+    $("checkItems").replaceChildren(...profiles[profile].phases.map((phase, p) => {
+      const keys = phase.items.map((item) => `${profile}:${phase.name}:${item[0]}`);
+      const ticked = keys.filter(k => db.checks[k]).length;
+      done += ticked; total += keys.length;
+      const node = h("details", { open: first ? p === 0 : open.has(`${profile}:${p}`) },
+        h("summary", {}, h("b", {}, phase.name), h("span", { className: `chip${ticked === keys.length ? " ok" : ""}` }, `${ticked} / ${keys.length}`)),
+        h("div", { className: "list" }, phase.items.map(([challenge, response], i) => tickBox(keys[i], h("span", {}, challenge), h("b", { className: "response" }, response)))));
+      node.dataset.key = `${profile}:${p}`;
+      return node;
+    }));
+  }
+  $("checkCount").textContent = `${done} / ${total}`;
+  $("checkFor").textContent = flight.aircraft ? `Flight aircraft: ${flight.aircraft}` : "Import a flight to pick the aircraft automatically.";
+}
+function removeCustom(index) {
+  const ticks = db.custom.map((_, i) => !!db.checks[`custom${i}`]);
+  db.custom.forEach((_, i) => delete db.checks[`custom${i}`]);
+  db.custom.splice(index, 1); ticks.splice(index, 1);
+  ticks.forEach((t, i) => (db.checks[`custom${i}`] = t));
+  save(); renderChecks();
+}
+$("profile").onchange = renderChecks;
+$("addForm").onsubmit = event => {
+  event.preventDefault();
+  const text = $("newItem").value.trim();
+  if (!text) return;
+  db.custom.push(text); $("profile").value = "custom"; $("newItem").value = ""; save(); renderChecks();
+};
+$("resetChecks").onclick = () => {
+  const profile = $("profile").value;
+  for (const key of Object.keys(db.checks)) if (key.startsWith(profile === "custom" ? "custom" : `${profile}:`)) delete db.checks[key];
+  save(); renderChecks();
+};
+$("exportChecks").onclick = () => download("flightdeck-checklist.json", { custom: db.custom, checks: db.checks });
+
+// ---------- aircraft-specific performance ----------
+const PERF_AIRCRAFT = new Map([["A148","Antonov An-148"],["A225","Antonov An-225"],["BCS1","Airbus A220-100"],["BCS3","Airbus A220-300"],["A306","Airbus A300B4-600"],["A3ST","Airbus A300F4-608ST"],["A30B","Airbus A300B4-200"],["A30F","Airbus A300F4-600R"],["A310","Airbus A310-304"],["A318","Airbus A318-100"],["A319","Airbus A319-100"],["A320","Airbus A320-200"],["A20N","Airbus A320-200N"],["A321","Airbus A321-200"],["A21N","Airbus A321-200N"],["A332","Airbus A330-200"],["A333","Airbus A330-300"],["A338","Airbus A330-800"],["AT72","ATR 72-201"],["AT73","ATR 72-211"],["AT75","ATR 72-500"],["AT76","ATR 72-600"],["B190","Beechcraft 1900D"],["B350","King Air 350"],["B461","BAe 146-100"],["B462","BAe 146-200"],["B463","BAe 146-300"],["B703","Boeing 707-320C"],["B712","Boeing 717-200"],["B721","Boeing 727-100"],["B722","Boeing 727-200"],["R722","Boeing 727-200 Super 27"],["B732","Boeing 737-200"],["B733","Boeing 737-300"],["B734","Boeing 737-400"],["B735","Boeing 737-500"],["B736","Boeing 737-600"],["B737","Boeing 737-700"],["BBJ1","Boeing 737 BBJ"],["B37M","Boeing 737 MAX 7"],["B738","Boeing 737-800"],["BBJ2","Boeing 737 BBJ2"],["B38M","Boeing 737 MAX 8"],["B739","Boeing 737-900"],["BBJ3","Boeing 737 BBJ3"],["B39M","Boeing 737 MAX 9"],["B741","Boeing 747-100B"],["B742","Boeing 747-200B"],["B744","Boeing 747-400"],["B74F","Boeing 747-400F"],["B748","Boeing 747-8"],["B48F","Boeing 747-8F"],["B752","Boeing 757-200"],["B75F","Boeing 757-200PF"],["B753","Boeing 757-300"],["B762","Boeing 767-200ER"],["B763","Boeing 767-300ER"],["B764","Boeing 767-400ER"],["B772","Boeing 777-200ER"],["B77F","Boeing 777-F"],["B77L","Boeing 777-200LR"],["B77W","Boeing 777-300ER"],["B788","Boeing 787-8"],["B789","Boeing 787-9"],["B78X","Boeing 787-10"],["BE9L","King Air C90B"],["BE20","King Air 200"],["BE24","Beechcraft C24R"],["BE36","Beechcraft Bonanza A36"],["BT36","Beechcraft Bonanza A36TC"]]);
+const PERF_PROFILE_STATUS = new Map(); // Only add profiles after source review and validation.
+function renderPerfAircraft() {
+  const code = $("perfAircraft").value;
+  const label = PERF_AIRCRAFT.get(code);
+  $("perfAircraftInfo").replaceChildren(label ? stat("Selected aircraft", label) : stat("Aircraft", "Select a type"));
+  const profile = PERF_PROFILE_STATUS.get(code);
+  $("perfDataState").textContent = profile?.validated ? "Validated profile" : "No validated data";
+  $("perfDataState").className = `chip${profile?.validated ? " ok" : " warn"}`;
+  $("perfOut").replaceChildren();
+  renderSimBriefPerformance();
+}
+function renderSimBriefPerformance() {
+  const imported = ofp?.performance;
+  const out = $("perfOut");
+  if (!out) return;
+  if (!imported) {
+    out.replaceChildren(stat("SimBrief runway analysis", "Not present in imported OFP"), stat("Status", "Generate a plan with Runway Analysis enabled for a supported aircraft."));
+    return;
+  }
+  const cards = [stat("Performance source", imported.source), stat("SimBrief aircraft", ofp.aircraft || "—"), stat("Departure runway", imported.takeoff?.runway || imported.runway || ofp.origin.runway || "—")];
+  const t = imported.takeoff;
+  if (t) {
+    if (Number.isFinite(t.v1)) cards.push(stat("V1", `${nf(t.v1)} kt`));
+    if (Number.isFinite(t.vr)) cards.push(stat("VR", `${nf(t.vr)} kt`));
+    if (Number.isFinite(t.v2)) cards.push(stat("V2", `${nf(t.v2)} kt`));
+    if (t.flap) cards.push(stat("Takeoff flap", t.flap));
+    if (t.thrust) cards.push(stat("Thrust setting", t.thrust));
+    if (Number.isFinite(t.flexC)) cards.push(stat("FLEX / assumed temp", `${nf(t.flexC)} °C`));
+    if (Number.isFinite(t.takeoffDistanceFt)) cards.push(stat("Takeoff distance (OFP)", `${nf(t.takeoffDistanceFt)} ft`));
+    if (Number.isFinite(t.obstacleDistanceFt)) cards.push(stat("Obstacle distance (OFP)", `${nf(t.obstacleDistanceFt)} ft`));
+  }
+  const l = imported.landing;
+  if (Number.isFinite(l.vrefDryKt)) cards.push(stat("Landing VREF dry", `${nf(l.vrefDryKt)} kt`));
+  if (Number.isFinite(l.vrefWetKt)) cards.push(stat("Landing VREF wet", `${nf(l.vrefWetKt)} kt`));
+  if (Number.isFinite(l.dryFactoredDistanceFt)) cards.push(stat("Landing factored distance dry", `${nf(l.dryFactoredDistanceFt)} ft`));
+  if (Number.isFinite(l.wetFactoredDistanceFt)) cards.push(stat("Landing factored distance wet", `${nf(l.wetFactoredDistanceFt)} ft`));
+  cards.push(stat("Data note", "Imported SimBrief output; not recalculated or certified."));
+  out.replaceChildren(...cards);
+}
+$("perfAircraft").addEventListener("change", renderPerfAircraft);
+$("calc").onclick = () => {
+  const code = $("perfAircraft").value;
+  const profile = PERF_PROFILE_STATUS.get(code);
+  const mass = Number($("mass").value), runway = Number($("rwy").value);
+  if (!code) return toast("Select an aircraft type first.");
+  if (!(mass > 0 && runway > 0)) return toast("Enter a valid mass and runway length.");
+  if (!profile?.validated || !profile?.takeoffModel) {
+    $("perfOut").replaceChildren(stat("Result", "Unavailable — no validated performance profile for this aircraft."), stat("Next step", "Import matching aircraft performance data or add a reviewed AFM/POH profile."));
+    return;
+  }
+  // Calculation models must be aircraft-specific and validated before registration.
+  const result = profile.takeoffModel({ massKg: mass, runwayM: runway, elevationFt: Number($("elev").value), oatC: Number($("temp").value), headwindKt: Number($("head").value), surface: $("surface").value });
+  if (!result || !Number.isFinite(result.requiredDistanceM)) return toast("The aircraft performance model returned invalid data.");
+  $("perfOut").replaceChildren(stat("Required distance", `${nf(result.requiredDistanceM)} m`), stat("Runway", `${nf(runway)} m`), stat("Margin", `${nf(runway - result.requiredDistanceM)} m`));
+  ready.auto("perf");
+};
+renderPerfAircraft();
+
+// ---------- ATC notes and logbook ----------
+const keywords = /\b(cleared|climb|descend|maintain|turn|contact|hold|direct|expect|squawk|line up|take ?off|land|speed|heading|altitude)\b/i;
+function renderRadio() {
+  $("radioLog").replaceChildren(...(db.radio.length ? db.radio.map(x => h("div", { className: "item" },
+    h("span", {}, h("b", {}, `${x.call} · ${x.freq}`), h("br"), x.text, h("br"), h("small", { className: "muted" }, x.time)),
+    x.flag && h("span", { className: "chip warn" }, "Instruction")))
+    : [empty("No notes saved.")]));
+}
+$("addRadio").onclick = () => {
+  const text = $("radioText").value.trim();
+  if (!text) return toast("Type a note first.");
+  db.radio = [{ call: $("radioCall").value.trim() || flight.callsign || "Unassigned", freq: $("radioFreq").value.trim() || "Unknown", text, flag: keywords.test(text), time: new Date().toLocaleString() }, ...db.radio].slice(0, 200);
+  $("radioText").value = ""; save(); renderRadio();
+};
+$("clearRadio").onclick = () => { if (confirm("Delete all ATC notes?")) { db.radio = []; save(); renderRadio(); } };
+
+function renderHistory() {
+  $("history").replaceChildren(...(db.history.length ? db.history.map(f => h("div", { className: "item" },
+    h("span", {}, h("b", {}, `${f.dep} → ${f.arr}`), ` ${f.callsign || ""} ${f.aircraft || ""}`, h("br"), h("small", { className: "muted" }, new Date(f.date).toLocaleString())),
+    h("button", { className: "btn small", onclick: () => { const { date, ...saved } = f; setFlight(saved); show("flight"); } }, "Load")))
+    : [empty("Saved flights appear here.")]));
+}
+$("clearHistory").onclick = () => { if (confirm("Delete all saved flights?")) { db.history = []; save(); renderHistory(); } };
+const profileFields = { name: "pilotName", aircraft: "pilotAircraft", home: "homeAirport" };
+for (const [k, id] of Object.entries(profileFields)) $(id).value = db.profile[k] || "";
+$("saveProfile").onclick = () => {
+  for (const [k, id] of Object.entries(profileFields)) db.profile[k] = $(id).value.trim();
+  save(); toast("Profile saved");
+};
+
+// ---------- simulator link ----------
+function renderSim(s) {
+  $("simState").textContent = s.state === "connected" ? "Connected" : s.state === "connecting" ? "Connecting" : s.state === "error" ? "Error" : "Not connected";
+  $("simState").className = `chip${s.connected ? " ok" : s.state === "error" ? " warn" : ""}`;
+  $("simMessage").textContent = s.message;
+  $("simConnect").disabled = s.connected || s.state === "connecting";
+  $("simDisconnect").disabled = !s.connected && s.state !== "connecting";
+  const d = s.data;
+  $("simData").replaceChildren(...(d ? [
+    stat("Position", `${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)}`), stat("Altitude", `${nf(d.altitudeFt)} ft`),
+    stat("Heading (true)", `${nf((d.headingTrue + 360) % 360)}°`), stat("Ground speed", `${nf(d.groundSpeedKt)} kt`),
+    stat("Indicated airspeed", `${nf(d.indicatedAirspeedKt)} kt`), stat("Vertical speed", `${nf(d.verticalSpeedFpm)} fpm`),
+    stat("Callsign", d.callsign), stat("State", d.onGround ? "On ground" : "Airborne")] : []));
+  setOwnAircraft(d);
+}
+async function refreshSimlink() {
+  const { running } = await desktop.simlinkStatus();
+  $("simlinkState").textContent = running ? "Running" : "Not running";
+  $("simlinkState").className = `chip${running ? " ok" : ""}`;
+}
+function setupSimLink() {
+  if (!desktop?.simConnectConnect) {
+    $("simMessage").textContent = "The simulator link works in the Windows desktop app.";
+    $("simConnect").disabled = $("simDisconnect").disabled = true;
+    $("simlinkState").textContent = "Desktop app only";
+    return;
+  }
+  desktop.onSimConnectStatus(renderSim);
+  desktop.simConnectStatus().then(renderSim);
+  $("simConnect").onclick = async () => renderSim(await desktop.simConnectConnect());
+  $("simDisconnect").onclick = async () => renderSim(await desktop.simConnectDisconnect());
+  setInterval(() => { if (!$("page-sim").hidden) refreshSimlink(); }, 5000);
+  window.addEventListener("hashchange", () => { if (location.hash === "#sim") refreshSimlink(); });
+  refreshSimlink();
+}
+
+// ---------- VATSIM account ----------
+function showVatsimAccount(a) {
+  $("vatsimAccount").textContent = a.connected ? `Connected as ${a.name} · CID ${a.cid}${a.rating ? ` · ${a.rating}` : ""}`
+    : a.configured ? "VATSIM account not connected. Traffic does not need it." : "VATSIM sign-in is not set up on the server yet. Traffic does not need it.";
+  $("vatsimLogin").hidden = a.connected || !a.configured;
+  $("vatsimLogout").hidden = !a.connected;
+}
+async function loadVatsimAccount() {
+  try {
+    showVatsimAccount(desktop?.vatsimAccount ? await desktop.vatsimAccount() : await (await fetch("/api/vatsim/oauth/me", { cache: "no-store" })).json());
+  } catch { showVatsimAccount({ connected: false, configured: false }); }
+}
+$("vatsimLogin").onclick = async () => {
+  if (desktop?.vatsimLogin) showVatsimAccount(await desktop.vatsimLogin());
+  else location.href = "/api/vatsim/oauth/start";
+};
+$("vatsimLogout").onclick = async () => {
+  if (desktop?.vatsimLogout) return showVatsimAccount(await desktop.vatsimLogout());
+  await fetch("/api/vatsim/oauth/logout", { method: "POST" });
+  loadVatsimAccount();
+};
+
+// Keep the flight's weather current while it is on screen.
+setInterval(() => {
+  if (!document.hidden && (!$("page-overview").hidden || !$("page-weather").hidden)) loadFlightWeather(true);
+}, 60000);
+
+// ---------- GSX, launcher, version ----------
+$("gsxConnect").onclick = () => {
+  $("gsxFrame").hidden = false;
+  $("gsxFrame").src = `http://127.0.0.1:8744/?t=${Date.now()}`;
+  $("gsxConnect").textContent = "Reload";
+};
+async function setupSim() {
+  const hint = $("simHint"), launch = $("launchSim"), edition = $("simEdition");
+  edition.value = readText(KEYS.edition) || "store";
+  edition.onchange = () => write(KEYS.edition, edition.value);
+  if (!desktop?.launchSim) {
+    hint.textContent = "Launching programs works in the Windows desktop app.";
+    launch.disabled = true;
+    document.querySelectorAll("[data-app] button:not([data-site])").forEach(b => (b.disabled = true));
+    return;
+  }
+  hint.textContent = "No need to locate the simulator file. Choose where you bought it.";
+  launch.onclick = async () => { const r = await desktop.launchSim(edition.value); toast(r.error || "Starting MSFS 2024…"); };
+  for (const card of document.querySelectorAll("[data-app]")) {
+    const key = card.dataset.app, status = card.querySelector(".muted"), [open, choose] = card.querySelectorAll("button");
+    const refresh = async () => {
+      const path = await desktop.getAppPath(key);
+      open.disabled = !path;
+      status.textContent = path || "Not set. Choose its program or shortcut once.";
+    };
+    choose.onclick = async () => { const r = await desktop.chooseApp(key); if (r.error) toast(r.error); await refresh(); };
+    open.onclick = async () => { const r = await desktop.launchApp(key); if (r.error) toast(r.error); };
+    await refresh();
+  }
+}
+const sites = { navigraph: "https://charts.navigraph.com/", vatsimradar: "https://vatsim-radar.com/" };
+for (const button of document.querySelectorAll("[data-site]")) {
+  button.onclick = () => {
+    const key = button.dataset.site;
+    if (desktop?.openSite) desktop.openSite(key); else window.open(sites[key], "_blank", "noopener");
+  };
+}
+function showVersion(info) {
+  if (info?.version) $("version").textContent = `Version ${info.version}${info.latest && info.latest !== info.version ? ` · ${info.latest} available` : ""}`;
+}
+desktop?.onUpdate?.(showVersion);
+desktop?.get?.().then(showVersion);
+$("update").onclick = async () => {
+  if (!desktop?.checkForUpdates) return void window.open("https://github.com/SryIDC/gigo-efb/releases/latest", "_blank", "noopener");
+  const button = $("update");
+  button.disabled = true;
+  try { toast((await desktop.checkForUpdates()).message); } catch { toast("Update check failed."); }
+  button.disabled = false;
+};
+$("loadEvents").onclick = async () => {
+  const status = $("eventStatus"), list = $("events");
+  status.textContent = "Loading…"; list.replaceChildren();
+  try {
+    const res = await fetch("/api/vatsim/events", { cache: "no-store" });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error);
+    status.textContent = data.events.length ? `${data.events.length} recent events` : "No events received yet.";
+    list.replaceChildren(...[...data.events].reverse().map(e => h("div", { className: "item" }, h("span", {},
+      h("b", {}, `${e.action === "member_created_action" ? "Member created" : "Member updated"} · ${e.memberId}`), h("br"),
+      h("small", { className: "muted" }, `${e.authority} · ${new Date(e.timestamp * 1000).toLocaleString()}`),
+      (e.changes || []).map(c => h("div", { className: "muted" }, `${c.field}: ${c.before ?? "—"} → ${c.after ?? "—"}`))))));
+  } catch { status.textContent = "Not available. This needs the Cloudflare deployment with event storage set up."; }
+};
+
+// ---------- settings ----------
+function applyPrefs() {
+  document.documentElement.style.setProperty("--accent", prefs.accent);
+  document.body.classList.toggle("compact", !!prefs.compact);
+  document.body.classList.toggle("reduce-motion", !!prefs.reduceMotion);
+  $("accent").value = prefs.accent; $("clockMode").value = prefs.clockMode;
+  $("compact").checked = !!prefs.compact; $("reduceMotion").checked = !!prefs.reduceMotion;
+  tick();
+}
+function tick() {
+  const now = new Date();
+  $("clock").textContent = prefs.clockMode === "LOCAL" ? `${now.toLocaleTimeString([], { hour12: false })} LT` : `${now.toISOString().slice(11, 19)} Z`;
+}
+for (const id of ["accent", "clockMode", "compact", "reduceMotion"]) {
+  $(id).onchange = e => { prefs[id] = e.target.type === "checkbox" ? e.target.checked : e.target.value; write(KEYS.prefs, prefs); applyPrefs(); };
+}
+$("exportAll").onclick = () => download("flightdeck-backup.json", { preferences: prefs, checklist: readyState, tools: { ...db, flight }, exportedAt: new Date().toISOString() });
+$("importAll").onchange = async event => {
+  const file = event.target.files[0];
+  if (!file) return;
+  try {
+    const data = JSON.parse(await file.text());
+    if (!data?.preferences && !data?.tools && !data?.checklist) throw new Error("not a backup");
+    if (data.preferences) write(KEYS.prefs, data.preferences);
+    if (Array.isArray(data.checklist)) write(KEYS.ready, data.checklist);
+    if (data.tools) write(KEYS.tools, data.tools);
+    location.reload();
+  } catch { toast("That is not a FLIGHTDECK backup file."); }
+  event.target.value = "";
+};
+$("resetAll").onclick = () => {
+  if (!confirm("Delete all FLIGHTDECK data stored on this device?")) return;
+  for (const key of Object.values(KEYS)) localStorage.removeItem(key);
+  location.reload();
+};
+
+// ---------- start ----------
+for (const input of document.querySelectorAll("input.icao")) input.addEventListener("input", () => (input.value = input.value.toUpperCase()));
+$("sbId").value = readText(KEYS.pilot) || readText(KEYS.user);
+$("staticId").value = readText(KEYS.static);
+try {
+  const stored = read(KEYS.ofp, null);
+  // Only restore the OFP if it still matches the flight on screen.
+  if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; } }
+} catch { clearOfp(); }
+applyPrefs(); setInterval(tick, 1000);
+fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
+show(location.hash.slice(1));

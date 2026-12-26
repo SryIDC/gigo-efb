@@ -6,6 +6,8 @@ compatibility_date = "2026-12-25"
 directory = "."
 binding = "ASSETS"
 
-[[kv_namespaces]]
-binding = "VATSIM_EVENTS"
-id = "REPLACE_WITH_YOUR_KV_NAMESPACE_ID"
+# Optional: VATSIM account events. Create a namespace with
+# `npx wrangler kv namespace create VATSIM_EVENTS`, paste its id and uncomment.
+# [[kv_namespaces]]
+# binding = "VATSIM_EVENTS"
+# id = "your-namespace-id"

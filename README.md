@@ -2,53 +2,42 @@
 
 A personal, modern Electronic Flight Bag-style workspace for Microsoft Flight Simulator 2024. The visual direction is inspired by professional aviation EFB workflows (including EFBX-like ergonomics), with an original interface and styling.
 
-## Run locally
-Open `index.html` in a modern browser. No build tooling is required for this foundation prototype.
+## Run
+- **Windows desktop app:** `npm install && npm start`
+- **Web (Cloudflare Worker):** `npx wrangler dev`
+- **Tests:** `npm test`
 
-## Current foundation
-- Responsive dark cockpit-inspired dashboard
-- Sample VABB → VOMM flight overview
-- Route-map placeholder
-- Demo destination weather card
-- Interactive pre-flight checklist
-- Module navigation and integration status placeholders
-- UTC clock and toast feedback
+Opening `index.html` straight from disk no longer works: browsers block JavaScript modules on `file://`.
 
-## Planned modules
-- SimBrief OFP import and flight-plan parsing
-- Navigraph Charts / SimLink chart and simulator position integration
-- Electron SimConnect bridge for live own-aircraft position, altitude, heading, speed, vertical speed, callsign, and ground/air state (requires MSFS running)\n- Navigraph Simlink app launch and local process status; licensed live chart tracking remains in Navigraph Charts
-- GSX workflow/status integration where supported
-- Aircraft-specific checklists and phase-aware flows
-- Performance calculations with aircraft-specific data and validation
-- Weather briefing and METAR/TAF decoding
-- VATSIM/vPilot connection and radio transcript workflow, subject to supported access and audio/privacy controls
+## Features
+- SimBrief import by Pilot ID or username: route, fuel, weights, times, navigation log and route plot
+- METAR and TAF for departure, arrival and alternate, with flight category (aviationweather.gov, VATSIM as METAR fallback)
+- Live VATSIM radar (MapLibre with OpenFreeMap tiles) with a flight detail panel
+- Checklists matched to the flight's aircraft (condensed simulator versions, not manufacturer documents)
+- Navigraph Charts and VATSIM Radar in their own windows; MSFS 2024, ChasePlane and vPilot launchers (desktop)
+- Pre-flight readiness, ATC notes, logbook, GSX remote panel
+- Desktop: MSFS SimConnect telemetry with your aircraft on the radar, and Navigraph Simlink launch/status
+- VATSIM Connect sign-in
 
-## Architecture direction
-Keep the browser UI separate from a local desktop bridge. Never put API secrets in frontend JavaScript or commit credentials. Use provider-supported APIs/SDKs and document each integration's permissions and limits.
+## Simulator link (desktop)
+Start MSFS, open **Simulator link** and choose **Connect to MSFS**. The connection is read only and local. Simlink is Navigraph's own app; moving-map position in Navigraph Charts needs an eligible subscription.
+
+## VATSIM sign-in setup
+Traffic on the radar is public and needs no sign-in. To enable **Connect VATSIM ID**:
+1. Register an OAuth client with [VATSIM Connect](https://vatsim.dev/services/connect/).
+2. Set its redirect URL to `https://gigo-efb.iniyan-at2k7.workers.dev/api/vatsim/oauth/callback`.
+3. Add the Worker secrets `VATSIM_CONNECT_CLIENT_ID` and `VATSIM_CONNECT_CLIENT_SECRET` (`npx wrangler secret put NAME`).
+
+The session is a signed cookie, so no database is needed. Never ship the client secret in the desktop app.
+
+Data: VATSIM data feed, OpenFreeMap / OpenStreetMap, [mwgg/Airports](https://github.com/mwgg/Airports), [OpenFlights](https://openflights.org/data) airlines, Planespotters.net photos.
+
+## Layout
+- `index.html`, `app.css`, `js/`: the app
+- `lib/upstream.mjs`: SimBrief and weather requests, used by `worker.js`, `functions/` and Electron
+
+Data is stored in `localStorage` on the current device. It is not encrypted or synced, apart from your account profile and SimBrief Pilot ID.
 
 ## Safety
 This is a flight-simulation companion prototype only. It is not certified for real-world aviation or operational navigation. Demo route/weather values are illustrative and not live.
 
-## Roadmap
-1. Dashboard foundation (current)
-2. Flight setup + SimBrief import
-3. Local MSFS data bridge
-4. Charts workspace + SimLink
-5. Weather, performance, aircraft checklists
-6. GSX and VATSIM/vPilot workflows
-7. Desktop packaging, tests, and release pipeline
-
-## Local settings and performance
-The UI includes a Settings page with accent theme, compact layout, reduced motion, UTC/local clock preference, local checklist autosave, JSON export/import, and reset controls.
-
-Preferences and checklist state use browser `localStorage` on the current device/profile. They are not encrypted, synced to GitHub, or shared across browsers. Do not store API keys, passwords, or sensitive tokens there.
-
-The foundation intentionally uses vanilla HTML/CSS/JS, no frontend framework, no remote assets, and no polling except a low-frequency 30-second clock refresh. Future live feeds should be event-driven, throttled, and isolated from UI rendering to keep CPU/memory use low.
-
-## UI refresh (0.2)
-- Reworked into a centered, max-width responsive workspace with consistent spacing, typography, cards, and clearer information hierarchy.
-- Added a Sim Launchpad panel and dedicated launchpad view for MSFS 2024, vPilot/VATSIM, SimBrief, Navigraph Charts, GSX, and Fenix.
-- Browser links open supported web services. Direct launching of installed Windows applications requires a trusted desktop companion/launcher bridge; a normal browser cannot safely execute local EXE files.
-- Improved compact/mobile navigation, checklist progress visualization, accessible focus states, and lightweight styling without external libraries.
-\n## SimConnect and Navigraph Simlink\n\nFLIGHTDECK uses the community `node-simconnect` client from the Electron main process to request user-aircraft telemetry from MSFS 2020/2024. In the desktop app, open **Tools & System → Integrations / Bridge**, start MSFS, and select **Connect to MSFS**. The connection is local; no simulator telemetry is sent to FLIGHTDECK servers.\n\nThe Simlink controls detect/launch the independently installed Navigraph Simlink Windows app and link out to Navigraph Charts. Simlink itself must be installed and signed in on the simulator PC with a qualifying Navigraph subscription. The EFB does not embed licensed charts or assert that Simlink is connected to Charts solely because the process is running. A direct publisher using Navigraph's Simlink Source SDK would require that SDK's native runtime and developer integration; this repository's current Simlink feature is app launch/status and Charts handoff.\n\n## VATSIM Radar account connection\n\nThe radar map continues to use the public VATSIM Data API for live aircraft/ATC positions. The added **Connect VATSIM ID** button uses VATSIM Connect OAuth for member identity; logging in does not gate public traffic data.\n\nBefore OAuth login can work in production, register/obtain an approved VATSIM Connect OAuth client and configure the callback URL exactly as `https://gigo-efb.iniyan-at2k7.workers.dev/api/vatsim/oauth/callback` in its client settings. Configure Worker secrets `VATSIM_CONNECT_CLIENT_ID` and `VATSIM_CONNECT_CLIENT_SECRET`. The existing `VATSIM_EVENTS` KV binding is used for short-lived server-side sessions; replace the placeholder namespace ID in `wrangler.toml` with a real namespace. Never ship the client secret inside the Electron app. VATSIM Connect registration/approval details: https://vatsim.dev/services/connect/\n\nRadar polling now pauses while the document is hidden and uses 45-second refresh intervals. Existing map markers are repositioned in place rather than destroyed/recreated on each update.\n
