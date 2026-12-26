@@ -1127,64 +1127,49 @@ function buildTaxiRoute(){
   if(!features.length){if(status)status.textContent="Load airport surface data before drawing a route.";setState("Airport not loaded");return;}
   const tokens=routeTokens($("taxiRouteInput")?.value||"");
   if(!tokens.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="Enter taxiway identifiers in clearance order.";setState("Route not set");return;}
-  // Match the actual OSM surface features by their mapped designators.
-  // OSM contributors use ref/local_ref/name and occasionally only a name like
-  // "Taxiway R"; normalize these consistently, without inventing connector lines.
   const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*/,"").replace(/[^A-Z0-9]/g,"");
-  const surfaceFeatures=features.filter(f=>{
-    const kind=String(f.properties?.aeroway||"").toLowerCase();
-    // Route overlays must use mapped taxiway/runway centerlines only. Polygon
-    // pavement outlines can span the full taxiway width and drift visually over
-    // adjacent yellow markings, so keep them for surface display but not routing.
-    return ["taxiway","taxilane","runway"].includes(kind)&&["LineString","MultiLineString"].includes(f.geometry?.type);
-  });
-  const labelValues=f=>{
-    const p=f.properties||{};
-    return [p.ref,p.local_ref,p.name,p.display_name,p.display_label,p.taxiway,p.runway,p.label,p.designator,p.description].filter(Boolean).map(String);
-  };
-  const hasToken=(feature,token)=>{
-    const key=norm(token);if(!key)return false;
-    const p=feature.properties||{};
-    const direct=[p.ref,p.local_ref,p.taxiway,p.runway,p.designator,p.label].filter(Boolean);
-    if(direct.some(v=>norm(v)===key))return true;
-    return labelValues(feature).some(raw=>{
-      const text=String(raw).toUpperCase();
-      const patterns=[
-        new RegExp("\\b(?:TAXIWAY|TAXILANE|TWY)\\s*"+key+"\\b"),
-        new RegExp("\\b(?:RUNWAY|RWY)\\s*"+key+"\\b")
-      ];
-      return patterns.some(pattern=>pattern.test(text))||norm(text)===key;
-    });
-  };
-  const matched=[],missing=[];
+  const labels=f=>{const p=f.properties||{};return [p.ref,p.local_ref,p.name,p.display_label,p.taxiway,p.runway,p.designator].filter(Boolean).map(norm);};
+  const lineFeatures=features.filter(f=>["taxiway","taxilane","runway"].includes(String(f.properties?.aeroway||"").toLowerCase())&&["LineString","MultiLineString"].includes(f.geometry?.type));
+  const paths=[];
+  for(const f of lineFeatures){const lines=f.geometry.type==="LineString"?[f.geometry.coordinates]:f.geometry.coordinates;for(const coords of lines||[])if(coords?.length>1)paths.push({coords,feature:f,kind:String(f.properties?.aeroway||"").toLowerCase(),label:labels(f)});}
+  if(!paths.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="No taxiway centerline data is available. No route drawn.";setState("No centerlines");return;}
+  // Build a graph by snapping endpoints only within a small geographic tolerance.
+  // No straight-line connector is invented: only mapped centerline segments are routable.
+  const snapMeters=7, nodes=[], edges=[];
+  const distance=(a,b)=>{const x=(a[0]-b[0])*111320*Math.cos((a[1]+b[1])*Math.PI/360),y=(a[1]-b[1])*111320;return Math.hypot(x,y);};
+  const nodeFor=coord=>{let best=-1,bd=snapMeters;for(let i=0;i<nodes.length;i++){const d=distance(nodes[i].coord,coord);if(d<bd){bd=d;best=i;}}if(best>=0)return best;nodes.push({coord:coord.slice(),edges:[]});return nodes.length-1;};
+  paths.forEach((p,pi)=>{const a=nodeFor(p.coords[0]),b=nodeFor(p.coords[p.coords.length-1]);if(a===b)return;const length=p.coords.reduce((sum,coord,i)=>i?sum+distance(p.coords[i-1],coord):0,0);const e={id:edges.length,a,b,path:p.coords,feature:p.feature,kind:p.kind,label:p.label,length};edges.push(e);nodes[a].edges.push(e.id);nodes[b].edges.push(e.id);});
+  const dijkstra=(start,goal,allowed)=>{const dist=new Array(nodes.length).fill(Infinity),prev=new Array(nodes.length).fill(null),used=new Set();dist[start]=0;while(used.size<nodes.length){let u=-1,best=Infinity;for(let i=0;i<dist.length;i++)if(!used.has(i)&&dist[i]<best){best=dist[i];u=i;}if(u<0||u===goal)break;used.add(u);for(const ei of nodes[u].edges){const e=edges[ei];if(!allowed(e))continue;const v=e.a===u?e.b:e.a,nd=dist[u]+e.length;if(nd<dist[v]){dist[v]=nd;prev[v]={node:u,edge:ei};}}}if(!Number.isFinite(dist[goal]))return null;const result=[];let at=goal;while(at!==start){const p=prev[at];if(!p)return null;result.unshift(edges[p.edge]);at=p.node;}return result;};
+  const runwayToken=t=>/^(?:RWY|RUNWAY)\s*/i.test(t)||/^\d{2}[LRC]?\/?\d{2}[LRC]?$/i.test(t);
+  const tokenNorm=t=>norm(t);
+  const matched=[];
   for(const token of tokens){
-    const found=surfaceFeatures.filter(f=>{
-      const kind=String(f.properties?.aeroway||"").toLowerCase();
-      const runwayToken=/^(?:RWY|RUNWAY)\s*/i.test(token)||/^\d{2}[LRC]?\/?\d{2}[LRC]?$/i.test(token);
-      return (runwayToken?kind==="runway":kind==="taxiway"||kind==="taxilane")&&hasToken(f,token);
-    });
-    if(found.length)matched.push(...found);else missing.push(token);
+    const key=tokenNorm(token),isRunway=runwayToken(token);
+    const candidates=paths.filter(p=>p.kind===(isRunway?"runway":"taxiway")||(!isRunway&&p.kind==="taxilane")).filter(p=>p.label.includes(key));
+    if(!candidates.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="No mapped centerline label for "+token+". Refusing to draw an approximate route.";setState("Route incomplete");return;}
+    matched.push({token,candidates});
   }
-  const unique=[...new Map(matched.map(f=>[f.properties?.osm_id||f.properties?.relation_id||JSON.stringify(f.geometry),f])).values()];
-  if(!unique.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="No taxiway labels matched airport surface data for "+tokens.join(" → ")+". No guessed route was drawn.";setState("No mapped match");return;}
-  const routeFeatures=unique.map(f=>({...f,properties:{...f.properties,route_role:"route",clearance_order:tokens.join(" → ")}}));
-  // If the user entered a hold-short identifier, automatically add its
-  // mapped runway holding-position feature where the dataset has one.
-  const hold=String($("taxiHoldRunway")?.value||"").trim(),holdKey=norm(hold);
-  if(hold&&holdKey){
-    const marker=features.filter(f=>f.geometry?.type==="Point"&&["holding_position","hold_short","runway"].includes(String(f.properties?.aeroway||"").toLowerCase())&&labelValues(f).some(v=>norm(v)===holdKey));
-    if(marker.length)marker.forEach(f=>routeFeatures.push({...f,properties:{...f.properties,route_role:"hold-short"}}));
-    else{
-      const runway=routeFeatures.find(f=>String(f.properties?.aeroway||"").toLowerCase()==="runway"&&labelValues(f).some(v=>norm(v)===holdKey));
-      if(runway){const geom=runway.geometry,coords=geom.type==="LineString"?geom.coordinates:geom.coordinates?.[0];if(coords?.length)routeFeatures.push({type:"Feature",properties:{route_role:"hold-short",identifier:hold},geometry:{type:"Point",coordinates:coords[Math.floor(coords.length/2)]}});}
-      else missing.push("hold-short "+hold);
+  // Pick a connected candidate sequence; shortest graph path between consecutive
+  // clearance-designated taxiway centerline segments, preserving clearance order.
+  let routeEdges=[],currentNode=null;
+  for(let i=0;i<matched.length;i++){
+    const item=matched[i];let best=null,bestCost=Infinity;
+    for(const edge of edges.filter(e=>item.candidates.some(p=>p.feature===e.feature))){
+      const ends=[edge.a,edge.b];
+      if(currentNode===null){best=edge;bestCost=edge.length;break;}
+      for(const end of ends){const connector=dijkstra(currentNode,end,e=>e.kind!=="runway");if(connector){const cost=connector.reduce((s,e)=>s+e.length,0)+edge.length;if(cost<bestCost){bestCost=cost;best={edge,connector,end};}}}
     }
+    if(!best){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="Taxiway "+item.token+" is not connected to the previous clearance segment in mapped centerline data.";setState("Disconnected route");return;}
+    if(best.edge){routeEdges.push(best.edge);currentNode=best.edge.b;}else{routeEdges.push(...best.connector,best.edge);currentNode=best.end===best.edge.a?best.edge.b:best.edge.a;}
   }
+  const routeFeatures=routeEdges.map((e,i)=>({type:"Feature",properties:{...e.feature.properties,route_role:"route",route_segment:i+1},geometry:{type:"LineString",coordinates:e.path}}));
+  const hold=String($("taxiHoldRunway")?.value||"").trim();
+  if(hold){const runway=paths.find(p=>p.kind==="runway"&&p.label.includes(norm(hold)));if(runway){const coord=runway.coords[Math.floor(runway.coords.length/2)];routeFeatures.push({type:"Feature",properties:{route_role:"hold-short",identifier:hold},geometry:{type:"Point",coordinates:coord}});}}
   taxiRouteGeoJSON={type:"FeatureCollection",features:routeFeatures};drawTaxiRoute();
-  const coords=routeFeatures.filter(f=>f.properties.route_role==="route").flatMap(f=>{const g=f.geometry;return g.type==="LineString"?g.coordinates:g.type==="MultiLineString"?g.coordinates.flat():g.type==="Polygon"?g.coordinates.flat():g.type==="MultiPolygon"?g.coordinates.flat(2):[];}).filter(p=>Array.isArray(p)&&p.length>=2&&p.every(Number.isFinite));
+  const coords=routeFeatures.filter(f=>f.properties.route_role==="route").flatMap(f=>f.geometry.coordinates);
   if(coords.length&&taxiMap){const xs=coords.map(p=>p[0]),ys=coords.map(p=>p[1]);taxiMap.resize();taxiMap.fitBounds([[Math.min(...xs),Math.min(...ys)],[Math.max(...xs),Math.max(...ys)]],{padding:60,maxZoom:18,duration:550});}
-  if(status)status.textContent="Highlighted "+unique.length+" actual airport taxiway/runway feature(s) in clearance order: "+tokens.join(" → ")+"."+(missing.length?" Unmatched identifiers: "+missing.join(", ")+".":"")+" This restores the earlier feature-matching route behavior; it does not claim connected path validation.";
-  setState(missing.length?"Route partly matched":"Route displayed",missing.length?"warn":"ok");
+  if(status)status.textContent="Route drawn along connected mapped centerline segments. Verify against official airport chart and ATC clearance; OSM centerline coverage may be incomplete.";
+  setState("Connected path","ok");
 }
 function applyTaxiMapOptions(){
   if(!taxiMap||!taxiMap.isStyleLoaded())return;
