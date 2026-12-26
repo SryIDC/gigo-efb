@@ -112,3 +112,27 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 #page-events #eventsGrid>.event-card{display:flex!important;flex-direction:column!important;width:auto!important;min-width:0!important;height:auto!important;min-height:390px;box-sizing:border-box;}
 #page-events .event-card .event-actions{display:flex;flex-wrap:wrap;gap:8px;margin-top:auto;}
 @media(max-width:640px){#page-events #eventsGrid.events-grid{grid-template-columns:minmax(0,1fr)!important;}}
+
+
+/* Fix event directory: the page uses a 12-column parent grid, so the card grid must span it. */
+#page-events > #eventsGrid.events-grid {
+  grid-column: 1 / -1 !important;
+  width: 100%;
+  min-width: 0;
+  display: grid !important;
+  grid-template-columns: repeat(3, minmax(0, 1fr)) !important;
+  gap: 18px !important;
+  align-items: stretch;
+}
+#page-events > #eventsGrid.events-grid > .event-card {
+  grid-column: auto !important;
+  width: 100% !important;
+  min-width: 0 !important;
+  box-sizing: border-box;
+}
+@media (max-width: 1100px) {
+  #page-events > #eventsGrid.events-grid { grid-template-columns: repeat(2, minmax(0, 1fr)) !important; }
+}
+@media (max-width: 680px) {
+  #page-events > #eventsGrid.events-grid { grid-template-columns: minmax(0, 1fr) !important; }
+}
