@@ -326,3 +326,9 @@ code,.mono{font-variant-numeric:tabular-nums}
 #scratchCanvas{display:block;width:100%;height:100%;background:#0b121b;touch-action:none;cursor:crosshair}
 .scratch-foot{margin:10px 2px 0;font-size:11px}
 @media(max-width:700px){.scratch-canvas-wrap{height:55vh;min-height:260px}.scratch-toolbar .spacer{display:none}}
+
+/* Scratchpad page switcher */
+.scratch-pages-bar{display:flex;align-items:center;gap:8px;flex-wrap:wrap;margin:0 0 12px}
+.scratch-pages{display:flex;align-items:center;gap:7px;flex-wrap:wrap;flex:1;min-width:160px}
+.scratch-page-tab{background:rgba(255,255,255,.025);color:var(--muted)}
+.scratch-page-tab.active{border-color:rgba(69,229,208,.65);background:rgba(69,229,208,.13);color:#65f0dc;box-shadow:0 0 0 1px rgba(69,229,208,.1) inset}
