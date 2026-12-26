@@ -630,21 +630,53 @@ $("calc").onclick = () => {
 };
 renderPerfAircraft();
 
-// ---------- ATC notes and logbook ----------
-const keywords = /\b(cleared|climb|descend|maintain|turn|contact|hold|direct|expect|squawk|line up|take ?off|land|speed|heading|altitude)\b/i;
-function renderRadio() {
-  $("radioLog").replaceChildren(...(db.radio.length ? db.radio.map(x => h("div", { className: "item" },
-    h("span", {}, h("b", {}, `${x.call} · ${x.freq}`), h("br"), x.text, h("br"), h("small", { className: "muted" }, x.time)),
-    x.flag && h("span", { className: "chip warn" }, "Instruction")))
-    : [empty("No notes saved.")]));
+// ---------- ATC scratchpad and logbook ----------
+const SCRATCH_KEY = "flightdeck.atc.scratchpad.v1";
+let scratchCanvas, scratchCtx, scratchTool = "pen", scratchDrawing = false, scratchLast = null;
+let scratchUndoStack = [];
+function scratchSave() {
+  if (!scratchCanvas) return;
+  try { localStorage.setItem(SCRATCH_KEY, scratchCanvas.toDataURL("image/png")); $("scratchSaved").textContent = "Saved locally"; }
+  catch { $("scratchSaved").textContent = "Autosave unavailable"; }
 }
-$("addRadio").onclick = () => {
-  const text = $("radioText").value.trim();
-  if (!text) return toast("Type a note first.");
-  db.radio = [{ call: $("radioCall").value.trim() || flight.callsign || "Unassigned", freq: $("radioFreq").value.trim() || "Unknown", text, flag: keywords.test(text), time: new Date().toLocaleString() }, ...db.radio].slice(0, 200);
-  $("radioText").value = ""; save(); renderRadio();
-};
-$("clearRadio").onclick = () => { if (confirm("Delete all ATC notes?")) { db.radio = []; save(); renderRadio(); } };
+function scratchSnapshot() {
+  if (!scratchCanvas) return;
+  scratchUndoStack.push(scratchCanvas.toDataURL("image/png"));
+  if (scratchUndoStack.length > 20) scratchUndoStack.shift();
+}
+function scratchLoadImage(src, after) {
+  if (!src || !scratchCtx) return after?.();
+  const img = new Image();
+  img.onload = () => { scratchCtx.clearRect(0,0,scratchCanvas.width,scratchCanvas.height); scratchCtx.drawImage(img,0,0,scratchCanvas.width,scratchCanvas.height); after?.(); };
+  img.onerror = () => after?.(); img.src = src;
+}
+function setupScratchpad() {
+  scratchCanvas = $("scratchCanvas"); if (!scratchCanvas || scratchCanvas.dataset.ready) return;
+  scratchCanvas.dataset.ready = "1";
+  scratchCtx = scratchCanvas.getContext("2d");
+  const resize = () => {
+    const saved = scratchCanvas.width ? scratchCanvas.toDataURL("image/png") : null;
+    const rect = scratchCanvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
+    scratchCanvas.width = Math.max(1, Math.round(rect.width*dpr)); scratchCanvas.height = Math.max(1, Math.round(rect.height*dpr));
+    scratchCtx.setTransform(dpr,0,0,dpr,0,0); scratchCtx.lineCap = "round"; scratchCtx.lineJoin = "round";
+    scratchCtx.fillStyle = "#0b121b"; scratchCtx.fillRect(0,0,rect.width,rect.height);
+    if (saved) scratchLoadImage(saved);
+    else { try { scratchLoadImage(localStorage.getItem(SCRATCH_KEY)); } catch {} }
+  };
+  resize(); window.addEventListener("resize", resize);
+  document.querySelectorAll("[data-scratch-tool]").forEach(btn => btn.addEventListener("click", () => {
+    scratchTool = btn.dataset.scratchTool;
+    document.querySelectorAll("[data-scratch-tool]").forEach(b => { const active=b===btn; b.classList.toggle("active",active); b.setAttribute("aria-pressed",String(active)); });
+  }));
+  const point = e => { const r=scratchCanvas.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; };
+  const begin = e => { if(e.button!==undefined&&e.button!==0)return; e.preventDefault(); scratchSnapshot(); scratchDrawing=true; scratchLast=point(e); scratchCanvas.setPointerCapture?.(e.pointerId); scratchCtx.beginPath(); scratchCtx.moveTo(scratchLast.x,scratchLast.y); scratchCtx.globalCompositeOperation=scratchTool==="eraser"?"destination-out":"source-over"; scratchCtx.strokeStyle=scratchTool==="pencil"?"#c8d4df":$("scratchColor").value; scratchCtx.globalAlpha=scratchTool==="pencil"?.72:1; scratchCtx.lineWidth=Number($("scratchSize").value)*(scratchTool==="eraser"?3:scratchTool==="pencil"?.65:1); scratchCtx.lineTo(scratchLast.x+.1,scratchLast.y+.1); scratchCtx.stroke(); };
+  const move = e => { if(!scratchDrawing)return; const p=point(e); scratchCtx.beginPath(); scratchCtx.moveTo(scratchLast.x,scratchLast.y); scratchCtx.lineTo(p.x,p.y); scratchCtx.stroke(); scratchLast=p; };
+  const finish = () => { if(!scratchDrawing)return; scratchDrawing=false; scratchLast=null; scratchCtx.globalAlpha=1; scratchCtx.globalCompositeOperation="source-over"; scratchSave(); };
+  scratchCanvas.addEventListener("pointerdown",begin); scratchCanvas.addEventListener("pointermove",move); scratchCanvas.addEventListener("pointerup",finish); scratchCanvas.addEventListener("pointercancel",finish); scratchCanvas.addEventListener("pointerleave",e=>{if(!e.buttons)finish();});
+  $("scratchUndo").onclick = () => { const prev=scratchUndoStack.pop(); if(prev) scratchLoadImage(prev,scratchSave); else toast("Nothing to undo."); };
+  $("scratchClear").onclick = () => { if(!confirm("Clear the entire ATC scratchpad?"))return; scratchSnapshot(); scratchCtx.globalCompositeOperation="source-over"; scratchCtx.fillStyle="#0b121b"; scratchCtx.fillRect(0,0,scratchCanvas.width,scratchCanvas.height); scratchSave(); };
+}
+function renderRadio() { setupScratchpad(); }
 
 function renderHistory() {
   $("history").replaceChildren(...(db.history.length ? db.history.map(f => h("div", { className: "item" },
