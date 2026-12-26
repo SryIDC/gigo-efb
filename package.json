@@ -16,7 +16,7 @@
   },
   "build": {
     "appId": "com.flightdeck.efb",
-    "productName": "FLIGHTDECK EFB",
+    "productName": "Flight EFB",
     "directories": {
       "output": "dist"
     },
