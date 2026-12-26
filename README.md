@@ -1,4 +1,4 @@
-# FLIGHTDECK EFB
+# Flight EFB
 
 A personal, modern Electronic Flight Bag-style workspace for Microsoft Flight Simulator 2024. The visual direction is inspired by professional aviation EFB workflows (including EFBX-like ergonomics), with an original interface and styling.
 
