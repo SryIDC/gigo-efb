@@ -11,7 +11,7 @@ function walk(dir) {
   return fs.readdirSync(dir, { withFileTypes: true }).flatMap(entry => {
     const file = `${dir}/${entry.name}`;
     if (entry.isDirectory()) return ["node_modules", ".git", "dist"].includes(entry.name) ? [] : walk(file);
-    return /\\.(?:js|mjs|cjs)$/.test(entry.name) && !file.startsWith("vendor/") ? [file] : [];
+    return /\.(?:js|mjs|cjs)$/.test(entry.name) && !file.startsWith("./vendor/") ? [file] : [];
   });
 }
 const scripts = walk(".");
