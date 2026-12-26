@@ -109,6 +109,7 @@ const upstream = () => import("../lib/upstream.mjs");
 ipcMain.handle("flightdeck:simbrief", async (_event, params) => (await upstream()).simbrief(params || {}));
 ipcMain.handle("flightdeck:weather", async (_event, params) => (await upstream()).weather(params || {}));
 ipcMain.handle("flightdeck:vatsim", async (_event, params) => (await upstream()).vatsim(params || {}));
+ipcMain.handle("flightdeck:events", async () => (await upstream()).events());
 
 function broadcastBuildInfo() {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion });
