@@ -283,6 +283,40 @@ $("newFlight").onclick = () => {
 
 // ---------- VATSIM network events ----------
 let networkEvents = [];
+const EVENT_INTEREST_KEY = "flightdeck.vatsim.events.interested.v1";
+let interestedEvents = read(EVENT_INTEREST_KEY, {});
+const saveInterested = () => write(EVENT_INTEREST_KEY, interestedEvents);
+function toggleEventInterest(event, button) {
+  const id = String(event.id ?? event.name ?? "");
+  if (!id) return;
+  if (interestedEvents[id]) {
+    delete interestedEvents[id]; saveInterested();
+    button.textContent = "♡ Interested"; button.classList.remove("interested");
+    toast("Reminder removed.");
+    return;
+  }
+  const start = new Date(event.start_time).getTime();
+  if (!Number.isFinite(start) || start <= Date.now()) { toast("This event has already started or has an invalid start time."); return; }
+  interestedEvents[id] = { id, name: event.name || "VATSIM event", start_time: event.start_time, notified: false };
+  saveInterested(); button.textContent = "♥ Interested"; button.classList.add("interested");
+  if ("Notification" in window && Notification.permission === "default") Notification.requestPermission().catch(() => {});
+  toast("Event saved. FLIGHTDECK will remind you 2 hours before it starts while the app is running.");
+  checkEventReminders();
+}
+function checkEventReminders() {
+  const now = Date.now(); let changed = false;
+  for (const [id, item] of Object.entries(interestedEvents)) {
+    const start = new Date(item.start_time).getTime(), trigger = start - 2 * 60 * 60 * 1000;
+    if (!item.notified && Number.isFinite(start) && now >= trigger && now < start) {
+      if ("Notification" in window && Notification.permission === "granted") {
+        try { new Notification("VATSIM event in 2 hours", { body: item.name + " starts at " + eventDate(item.start_time), tag: "vatsim-event-" + id }); } catch {}
+      } else toast("Reminder: " + item.name + " starts in 2 hours. Enable desktop notifications for pop-ups.");
+      item.notified = true; changed = true;
+    }
+    if (Number.isFinite(start) && now > start + 24 * 60 * 60 * 1000) { delete interestedEvents[id]; changed = true; }
+  }
+  if (changed) saveInterested();
+}
 const eventDate = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "Time not available" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"; };
 function renderEvents() {
   const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value;
@@ -307,7 +341,9 @@ function renderEvents() {
       organizers ? h("p", { className: "muted" }, "Organised by " + organizers) : null,
       h("p", { className: "event-description" }, description || "Event details available on VATSIM."),
       routeList ? h("details", {}, h("summary", {}, "Published routes"), h("pre", { className: "event-routes" }, routeList)) : null,
-      h("a", { className: "btn primary", href: link, target: "_blank", rel: "noopener noreferrer" }, "Event details ↗"));
+      h("div", { className: "row event-actions" },
+        h("button", { className: "btn" + (interestedEvents[String(event.id ?? event.name ?? "")] ? " interested" : ""), onclick: e => toggleEventInterest(event, e.currentTarget) }, interestedEvents[String(event.id ?? event.name ?? "")] ? "♥ Interested" : "♡ Interested"),
+        h("a", { className: "btn primary", href: link, target: "_blank", rel: "noopener noreferrer" }, "Event details ↗")));
   }));
   $("eventsStatus").textContent = filtered.length ? "Showing " + filtered.length + " of " + networkEvents.length + " current and upcoming events · Times shown in UTC." : networkEvents.length ? "No events match your search." : "No events available yet.";
 }
@@ -743,6 +779,6 @@ try {
   // Only restore the OFP if it still matches the flight on screen.
   if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; } }
 } catch { clearOfp(); }
-applyPrefs(); setInterval(tick, 1000);
+applyPrefs(); setInterval(tick, 1000);\nsetInterval(checkEventReminders, 30000);\ncheckEventReminders();
 fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
 show(location.hash.slice(1));
