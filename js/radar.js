@@ -1,4 +1,5 @@
-import { distanceNm, greatCircle, schedule, progress, frequencies, registration } from "./radar-data.js";\nimport { loadVatGlassesDataset, buildOnlineSectorFeatures } from "./vatglasses.js";
+import { distanceNm, greatCircle, schedule, progress, frequencies, registration } from "./radar-data.js";
+import { loadVatGlassesDataset, buildOnlineSectorFeatures } from "./vatglasses.js";
 
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...children) {
@@ -12,7 +13,8 @@ const feature = (type, coordinates, properties = {}) => ({ type: "Feature", geom
 
 let map, api, airports = {}, airlines = {}, feed = null, transceivers = [], selected = "", follow = false, timer, busy = false, mapReady = false;
 const trails = new Map();
-let own = null, ownTrail = [], planned = [], followOwn = false;\nlet vgDataset = null, vgEnabled = true, vgFlightLevel = 250;
+let own = null, ownTrail = [], planned = [], followOwn = false;
+let vgDataset = null, vgEnabled = true, vgFlightLevel = 250;
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -44,7 +46,9 @@ async function createMap() {
     map.addImage("plane-on", planeImage("#5cd6e8"));
     for (const id of ["plan", "route", "trail", "atc", "traffic", "owntrail", "own", "vg-sectors"]) map.addSource(id, { type: "geojson", data: collection([]) });
     map.addImage("plane-own", planeImage("#ff7a90"));
-    map.addLayer({ id: "vg-fill", type: "fill", source: "vg-sectors", paint: { "fill-color": ["get", "colour"], "fill-opacity": 0.16 } });\n    map.addLayer({ id: "vg-outline", type: "line", source: "vg-sectors", paint: { "line-color": ["get", "colour"], "line-width": 2, "line-opacity": 0.9 } });\n    map.addLayer({ id: "plan", type: "line", source: "plan", paint: { "line-color": "#f5bd62", "line-width": 1.5 } });
+    map.addLayer({ id: "vg-fill", type: "fill", source: "vg-sectors", paint: { "fill-color": ["get", "colour"], "fill-opacity": 0.16 } });
+    map.addLayer({ id: "vg-outline", type: "line", source: "vg-sectors", paint: { "line-color": ["get", "colour"], "line-width": 2, "line-opacity": 0.9 } });
+    map.addLayer({ id: "plan", type: "line", source: "plan", paint: { "line-color": "#f5bd62", "line-width": 1.5 } });
     map.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": "#8b99ac", "line-width": 1.5, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#5fd6a0", "line-width": 2.5 } });
     map.addLayer({ id: "atc", type: "circle", source: "atc", paint: { "circle-radius": 5, "circle-color": "#5fd6a0", "circle-opacity": 0.95, "circle-stroke-color": "#10251b", "circle-stroke-width": 2 } });
@@ -53,7 +57,8 @@ async function createMap() {
       "icon-size": ["interpolate", ["linear"], ["zoom"], 2, 0.32, 6, 0.55, 10, 0.8], "icon-allow-overlap": true, "icon-ignore-placement": true } });
     map.addLayer({ id: "owntrail", type: "line", source: "owntrail", paint: { "line-color": "#ff7a90", "line-width": 2.5 } });
     map.addLayer({ id: "own", type: "symbol", source: "own", layout: { "icon-image": "plane-own", "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map", "icon-size": 0.8, "icon-allow-overlap": true, "icon-ignore-placement": true } });
-    map.on("click", "vg-outline", e => { const p = e.features?.[0]?.properties || {}; new window.maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<strong>${String(p.sector || "Sector").replace(/[&<>"]/g, "")}</strong><br>${String(p.owner || "Unmatched / unassigned").replace(/[&<>"]/g, "")}<br>${String(p.callsign || "No online controller").replace(/[&<>"]/g, "")} · ${String(p.frequency || "Frequency unavailable").replace(/[&<>"]/g, "")}<br>FL${p.minFL ?? "—"}–FL${p.maxFL ?? "—"}`).addTo(map); });\n    map.on("click", "traffic", e => select(e.features[0].properties.callsign));
+    map.on("click", "vg-outline", e => { const p = e.features?.[0]?.properties || {}; new window.maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<strong>${String(p.sector || "Sector").replace(/[&<>"]/g, "")}</strong><br>${String(p.owner || "Unmatched / unassigned").replace(/[&<>"]/g, "")}<br>${String(p.callsign || "No online controller").replace(/[&<>"]/g, "")} · ${String(p.frequency || "Frequency unavailable").replace(/[&<>"]/g, "")}<br>FL${p.minFL ?? "—"}–FL${p.maxFL ?? "—"}`).addTo(map); });
+    map.on("click", "traffic", e => select(e.features[0].properties.callsign));
     map.on("click", "atc", e => {
       const p = e.features[0].properties;
       new window.maplibregl.Popup().setLngLat(e.features[0].geometry.coordinates).setText(`${p.callsign} · ${p.frequency}`).addTo(map);
@@ -101,7 +106,8 @@ function draw() {
   const radios = new Map(transceivers.map(t => [t.callsign, t.transceivers?.[0]]));
   map.getSource("atc").setData(collection(feed.controllers.filter(c => c.facility > 0 && radios.get(c.callsign))
     .map(c => feature("Point", [radios.get(c.callsign).lonDeg, radios.get(c.callsign).latDeg], { callsign: c.callsign, frequency: c.frequency }))));
-  map.getSource("vg-sectors").setData(collection(vgEnabled && vgDataset ? buildOnlineSectorFeatures(vgDataset, feed.controllers, transceivers, vgFlightLevel) : []));\n  const p = feed.pilots.find(x => x.callsign === selected);
+  map.getSource("vg-sectors").setData(collection(vgEnabled && vgDataset ? buildOnlineSectorFeatures(vgDataset, feed.controllers, transceivers, vgFlightLevel) : []));
+  const p = feed.pilots.find(x => x.callsign === selected);
   const dep = p && airports[p.flight_plan?.departure], arr = p && airports[p.flight_plan?.arrival];
   map.getSource("route").setData(collection(dep && arr ? [feature("LineString", greatCircle(dep, arr))] : []));
   const trail = p ? trails.get(p.callsign) || [] : [];
