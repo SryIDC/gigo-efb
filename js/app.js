@@ -1160,11 +1160,6 @@ function buildTaxiRoute(){
     });
     if(found.length)matched.push(...found);else missing.push(token);
   }
-  const matched=[],missing=[];
-  for(const token of tokens){
-    const found=routeLines.filter(f=>hasToken(f,token));
-    if(found.length)matched.push(...found);else missing.push(token);
-  }
   const unique=[...new Map(matched.map(f=>[f.properties?.osm_id||f.properties?.relation_id||JSON.stringify(f.geometry),f])).values()];
   if(!unique.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="No taxiway labels matched airport surface data for "+tokens.join(" → ")+". No guessed route was drawn.";setState("No mapped match");return;}
   const routeFeatures=unique.map(f=>({...f,properties:{...f.properties,route_role:"route",clearance_order:tokens.join(" → ")}}));
