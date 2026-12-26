@@ -1030,7 +1030,7 @@ function buildTaxiRoute(){
   // source features for each clearance token. A graph built from OSM nodes
   // frequently misses intersections because OSM lines don't share identical
   // vertices, so graph traversal silently omitted requested taxiways.
-  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\s*/,"").replace(/[^A-Z0-9]/g,"");
+  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*/,"").replace(/[^A-Z0-9]/g,"");
   const routeLines=features.filter(f=>["LineString","MultiLineString"].includes(f.geometry?.type)&&["taxiway","taxilane","runway"].includes(String(f.properties?.aeroway||"").toLowerCase()));
   const labelValues=f=>{const p=f.properties||{};return [p.ref,p.local_ref,p.name,p.display_label,p.taxiway,p.runway,p.label,p.designator].filter(Boolean).map(String);};
   const hasToken=(feature,token)=>{
@@ -1043,7 +1043,7 @@ function buildTaxiRoute(){
     if(direct.some(v=>norm(v)===key))return true;
     return labelValues(feature).some(raw=>{
       const text=String(raw).trim();
-      const designation=text.match(/\\b(?:TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\s*([A-Z0-9]+)\\b/i);
+      const designation=text.match(/\b(?:TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*([A-Z0-9]+)\b/i);
       return designation&&norm(designation[1])===key;
     });
   };
