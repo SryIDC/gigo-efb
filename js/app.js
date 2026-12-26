@@ -318,13 +318,13 @@ function eventOrigins(event) {
   return [...new Set(values.filter(v => typeof v === "string" && v.trim()).map(v => v.trim()))];
 }
 function populateEventCountries() {
-  const select = $("eventsCountry"), selected = select.value;
+  const input = $("eventsCountry"), selected = input.value;
   const countries = [...new Set(networkEvents.flatMap(eventOrigins))].sort((a,b) => a.localeCompare(b));
-  select.replaceChildren(h("option", { value: "" }, "All countries / origins"), ...countries.map(country => h("option", { value: country }, country)));
-  if (countries.includes(selected)) select.value = selected;
+  $("eventsCountryOptions").replaceChildren(h("option", { value: "All countries / origins" }), ...countries.map(country => h("option", { value: country })));
+  input.value = countries.includes(selected) ? selected : "";
 }
 function renderEvents() {
-  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value, country = $("eventsCountry").value;
+  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value, countryText = $("eventsCountry").value.trim(), country = countryText === "All countries / origins" ? "" : countryText;
   const filtered = networkEvents.filter(event => {
     const airports = (event.airports || []).map(a => a.icao).join(" ");
     const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" ")).join(" ");
@@ -368,7 +368,7 @@ async function loadEvents() {
 $("eventsRefresh").onclick = loadEvents;
 $("eventsSearch").oninput = renderEvents;
 $("eventsType").onchange = renderEvents;
-$("eventsCountry").onchange = renderEvents;
+$("eventsCountry").oninput = renderEvents;
 
 // ---------- weather ----------
 function weatherCard(label, icao, entry, span) {
