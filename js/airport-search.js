@@ -2,7 +2,7 @@ import airports from "./data/airports.js";
 
 const airportRows = Object.entries(airports).map(([icao, data]) => ({
   icao, name: data?.[2] || "Airport", region: String(data?.[3] || "").replaceAll("_", " "),
-})).filter(a => /^[A-Z]{4}$/.test(a.icao));
+})).filter(a => /^[A-Z]{4}$/.test(a.icao));\n\n// Keep keystroke filtering scoped to likely airport matches instead of scanning the\n// full 20k+ airport dataset on every input event.\nconst airportIndex = new Map();\nfor (const airport of airportRows) {\n  for (const key of [airport.icao[0], airport.name[0]?.toUpperCase(), airport.region[0]?.toUpperCase()]) {\n    if (!key) continue;\n    if (!airportIndex.has(key)) airportIndex.set(key, new Set());\n    airportIndex.get(key).add(airport);\n  }\n}
 
 export function initAirportSearch() {
   document.querySelectorAll("input.icao").forEach(input => {
@@ -30,7 +30,7 @@ export function initAirportSearch() {
     const results = query => {
       const q = query.trim().toUpperCase();
       if (!q) return [];
-      return airportRows.filter(a => a.icao.startsWith(q) || a.name.toUpperCase().includes(q) || a.region.toUpperCase().includes(q))
+      const pool = airportIndex.get(q[0]) || new Set();\n      return [...pool].filter(a => a.icao.startsWith(q) || a.name.toUpperCase().startsWith(q) || a.region.toUpperCase().startsWith(q) || a.name.toUpperCase().split(/\\s+/).some(word => word.startsWith(q)))
         .sort((a,b) => (a.icao.startsWith(q) ? 0 : 1) - (b.icao.startsWith(q) ? 0 : 1))
         .slice(0, 7);
     };
@@ -76,7 +76,7 @@ export function initAirportSearch() {
     });
     search.addEventListener("click", () => {
       const code = input.value.trim().toUpperCase();
-      if (/^[A-Z]{4}$/.test(code)) { clearTimeout(timer); runSearch(); }
+      if (/^[A-Z]{4}$/.test(code)) { clearTimeout(timer); runSearch(true); }
       else { render(); input.focus(); }
     });
     input.addEventListener("keydown", e => {
