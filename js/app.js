@@ -695,6 +695,7 @@ function renderSim(s) {
     stat("Indicated airspeed", `${nf(d.indicatedAirspeedKt)} kt`), stat("Vertical speed", `${nf(d.verticalSpeedFpm)} fpm`),
     stat("Callsign", d.callsign), stat("State", d.onGround ? "On ground" : "Airborne")] : []));
   setOwnAircraft(d);
+  window.dispatchEvent(new CustomEvent("efb:telemetry", { detail: d }));
   monitorSample(d);
 }
 async function refreshSimlink() {
@@ -894,3 +895,42 @@ setInterval(checkEventReminders, 30000);
 checkEventReminders();
 fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
 show(location.hash.slice(1));
+
+
+// ---------- Flight intelligence + Taxi Assistant ----------
+// Phase and surface displays are derived only from actual SimConnect data.
+// Airport taxiway geometry/clearance routing is intentionally not fabricated.
+let efbLive = null;
+window.addEventListener("efb:telemetry", event => { efbLive = event.detail || null; renderIntelligence(); renderTaxi(); });
+const efbPlan = () => { try { return JSON.parse(localStorage.getItem(KEYS.ofp) || "null"); } catch { return null; } };
+function efbPhase(d) {
+  if (!d) return "Waiting for simulator";
+  if (d.onGround) return d.groundSpeedKt > 35 ? "Takeoff / landing roll" : d.groundSpeedKt > 2 ? "Taxi" : "Parked";
+  if (d.verticalSpeedFpm > 500) return "Climb";
+  if (d.verticalSpeedFpm < -500) return d.altitudeFt < 10000 ? "Approach / descent" : "Descent";
+  return d.altitudeFt < 10000 ? "Low-level flight" : "Cruise";
+}
+function renderIntelligence() {
+  const phase=$("intelPhase"), stats=$("intelStats"), actions=$("intelActions"), plan=$("intelPlan");
+  if (!phase) return;
+  const d=efbLive, p=efbPlan();
+  phase.textContent=efbPhase(d); phase.className="chip"+(d?" ok":" warn");
+  stats.replaceChildren(...(d?[stat("Altitude",nf(d.altitudeFt)+" ft"),stat("IAS",nf(d.indicatedAirspeedKt)+" kt"),stat("Ground speed",nf(d.groundSpeedKt)+" kt"),stat("Vertical speed",nf(d.verticalSpeedFpm)+" fpm"),stat("Heading",nf((d.headingTrue+360)%360)+"°"),stat("Position",Number(d.latitude).toFixed(3)+", "+Number(d.longitude).toFixed(3))]:[stat("Simulator","Not connected"),stat("Live telemetry","Unavailable")]));
+  $("intelStatus").textContent=d?"Live data from SimConnect. Phase estimates are informational and based on simple telemetry thresholds.":"Connect to MSFS in Simulator link to populate this dashboard with live values.";
+  const hints={"Parked":["Before taxi: verify route, ATIS/weather, checklist and clearance."],"Taxi":["Taxi: keep eyes on the simulator cockpit and airport chart; this page does not provide taxi clearances."],"Takeoff / landing roll":["Roll: monitor speed and runway awareness. No takeoff/landing guidance is issued."],"Climb":["Climb: monitor altitude, speed and vertical trend."],"Cruise":["Cruise: compare actual position and altitude with your SimBrief plan."],"Descent":["Descent: review destination weather, approach charts and arrival plan."],"Approach / descent":["Approach: use your aircraft's procedures and official simulator charts."]};
+  actions.replaceChildren(...(d?(hints[efbPhase(d)]||["Flight phase is inferred from telemetry; use aircraft procedures and charts."]).map(t=>h("div",{className:"item"},t)):[h("div",{className:"empty"},"No live simulator actions until telemetry is available.")]));
+  plan.replaceChildren(...(p?[stat("Route",p.origin?.icao+" → "+p.destination?.icao),stat("Alternate",p.alternate?.icao||"—"),stat("Block time",duration(p.blockSec)),stat("Planned cruise",flight.cruise?flight.cruise+" ft":"—")]:[h("div",{className:"empty"},"Import a SimBrief OFP to show flight plan context.")]));
+}
+let taxiMap=null,taxiMarker=null;
+function renderTaxi() {
+  const state=$("taxiState"), stats=$("taxiStats"), host=$("taxiMap"); if(!state||!host)return;
+  const d=efbLive; state.textContent=d?"SimConnect live":"Waiting for simulator";state.className="chip"+(d?" ok":" warn");
+  stats.replaceChildren(...(d?[stat("Latitude",Number(d.latitude).toFixed(5)),stat("Longitude",Number(d.longitude).toFixed(5)),stat("Heading",nf((d.headingTrue+360)%360)+"°"),stat("Ground speed",nf(d.groundSpeedKt)+" kt"),stat("Ground state",d.onGround?"On surface":"Airborne")]:[stat("Position","Unavailable"),stat("Connection","Connect in Simulator link")]));
+  if(!window.maplibregl){host.textContent="Map library unavailable. Check internet access or vendor map assets.";return;}
+  if(!taxiMap){host.replaceChildren();taxiMap=new maplibregl.Map({container:host,style:"https://tiles.openfreemap.org/styles/dark",center:[80.17,13.08],zoom:10});taxiMap.addControl(new maplibregl.NavigationControl({showCompass:true}));}
+  if(d&&Number.isFinite(d.latitude)&&Number.isFinite(d.longitude)){const pos=[d.longitude,d.latitude];taxiMap.setCenter(pos);taxiMap.setZoom(Math.max(taxiMap.getZoom(),13));if(!taxiMarker)taxiMarker=new maplibregl.Marker({color:"#5cd6e8"}).setLngLat(pos).addTo(taxiMap);else taxiMarker.setLngLat(pos);}
+  setTimeout(()=>taxiMap?.resize(),80);
+}
+$("taxiAirport").addEventListener("change",()=>{const code=$("taxiAirport").value.trim().toUpperCase();if(code)toast("Airport set to "+code+". Surface diagram data is not connected yet.");});
+$("taxiMode").addEventListener("change",()=>{ $("taxiNotice").textContent=$("taxiMode").value==="airport"?"Airport overview mode is a general map context only; no taxiway or runway geometry database is loaded.":"Own-aircraft position is displayed from SimConnect telemetry.";});
+renderIntelligence();renderTaxi();
