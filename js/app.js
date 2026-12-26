@@ -1145,8 +1145,8 @@ function buildTaxiRoute(){
     return labelValues(feature).some(raw=>{
       const text=String(raw).toUpperCase();
       const patterns=[
-        new RegExp("\\\\b(?:TAXIWAY|TAXILANE|TWY)\\\\s*"+key+"\\\\b"),
-        new RegExp("\\\\b(?:RUNWAY|RWY)\\\\s*"+key+"\\\\b")
+        new RegExp("\\b(?:TAXIWAY|TAXILANE|TWY)\\s*"+key+"\\b"),
+        new RegExp("\\b(?:RUNWAY|RWY)\\s*"+key+"\\b")
       ];
       return patterns.some(pattern=>pattern.test(text))||norm(text)===key;
     });
