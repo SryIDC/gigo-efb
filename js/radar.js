@@ -14,7 +14,7 @@ const feature = (type, coordinates, properties = {}) => ({ type: "Feature", geom
 let map, api, airports = {}, airlines = {}, feed = null, transceivers = [], selected = "", follow = false, timer, busy = false, mapReady = false;
 const trails = new Map();
 let own = null, ownTrail = [], planned = [], followOwn = false;
-let vgDataset = null, vgEnabled = true, vgFlightLevel = 250;
+let vgDataset = null, vgEnabled = true, vgFlightLevel = 250, vgSectorCache = [];
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -106,7 +106,7 @@ function draw() {
   const radios = new Map(transceivers.map(t => [t.callsign, t.transceivers?.[0]]));
   map.getSource("atc").setData(collection(feed.controllers.filter(c => c.facility > 0 && radios.get(c.callsign))
     .map(c => feature("Point", [radios.get(c.callsign).lonDeg, radios.get(c.callsign).latDeg], { callsign: c.callsign, frequency: c.frequency }))));
-  map.getSource("vg-sectors").setData(collection(vgEnabled && vgDataset ? buildOnlineSectorFeatures(vgDataset, feed.controllers, transceivers, vgFlightLevel) : []));
+  map.getSource("vg-sectors").setData(collection(vgSectorCache));
   const p = feed.pilots.find(x => x.callsign === selected);
   const dep = p && airports[p.flight_plan?.departure], arr = p && airports[p.flight_plan?.arrival];
   map.getSource("route").setData(collection(dep && arr ? [feature("LineString", greatCircle(dep, arr))] : []));
@@ -219,7 +219,7 @@ export function setOwnAircraft(data) {
   if (!data) ownTrail = [];
   else if (own) {
     const last = ownTrail.at(-1), point = [own.longitude, own.latitude];
-    if (!last || distanceNm([last[1], last[0]], [point[1], point[0]]) > 0.05) ownTrail = [...ownTrail, point].slice(-5000);
+    if (!last || distanceNm([last[1], last[0]], [point[1], point[0]]) > 0.05) ownTrail = [...ownTrail, point].slice(-1500);
   }
   drawOwn();
 }
