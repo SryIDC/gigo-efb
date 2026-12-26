@@ -1092,3 +1092,5 @@ $("taxiFitMap")?.addEventListener("click",()=>{if(taxiMap&&taxiSurfaceBounds){ta
 $("taxiFullscreen")?.addEventListener("click",async()=>{const host=$("taxiMap");try{if(!document.fullscreenElement)await host.requestFullscreen();else await document.exitFullscreen();}catch(e){toast("Fullscreen is unavailable in this window.");}setTimeout(()=>taxiMap?.resize(),150);});
 document.addEventListener("fullscreenchange",()=>{setTimeout(()=>taxiMap?.resize(),100);const b=$("taxiFullscreen");if(b)b.innerHTML=document.fullscreenElement?"⛶ Exit full screen":"⛶ Full screen";});
 $("taxiHoldRunway")?.addEventListener("input",()=>{if(taxiRouteTokens.length)buildTaxiRoute();});
+
+$("taxiDrawRoute")?.addEventListener("click",()=>{syncTaxiTokens();buildTaxiRoute();});
