@@ -318,12 +318,24 @@ function checkEventReminders() {
   if (changed) saveInterested();
 }
 const eventDate = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "Time not available" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"; };
+function eventOrigins(event) {
+  const values = [event.country, event.country_name, event.origin, event.origin_country, event.region,
+    ...(event.organisers || []).flatMap(o => [o.country, o.country_name, o.region]),
+    ...(event.airports || []).flatMap(a => [a.country, a.country_name, a.region])];
+  return [...new Set(values.filter(v => typeof v === "string" && v.trim()).map(v => v.trim()))];
+}
+function populateEventCountries() {
+  const select = $("eventsCountry"), selected = select.value;
+  const countries = [...new Set(networkEvents.flatMap(eventOrigins))].sort((a,b) => a.localeCompare(b));
+  select.replaceChildren(h("option", { value: "" }, "All countries / origins"), ...countries.map(country => h("option", { value: country }, country)));
+  if (countries.includes(selected)) select.value = selected;
+}
 function renderEvents() {
-  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value;
+  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value, country = $("eventsCountry").value;
   const filtered = networkEvents.filter(event => {
     const airports = (event.airports || []).map(a => a.icao).join(" ");
     const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" ")).join(" ");
-    return (!type || event.type === type) && [event.name,event.type,event.short_description,event.description,airports,organizers].join(" ").toLowerCase().includes(query);
+    return (!type || event.type === type) && (!country || eventOrigins(event).includes(country)) && [event.name,event.type,event.short_description,event.description,airports,organizers,...eventOrigins(event)].join(" ").toLowerCase().includes(query);
   });
   $("eventsGrid").replaceChildren(...filtered.map(event => {
     const airports = (event.airports || []).map(a => a.icao).filter(Boolean).join(" · ");
@@ -362,7 +374,7 @@ async function loadEvents() {
 }
 $("eventsRefresh").onclick = loadEvents;
 $("eventsSearch").oninput = renderEvents;
-$("eventsType").onchange = renderEvents;
+$("eventsType").onchange = renderEvents;\n$("eventsCountry").onchange = renderEvents;
 
 // ---------- weather ----------
 function weatherCard(label, icao, entry, span) {
