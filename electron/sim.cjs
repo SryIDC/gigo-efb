@@ -3,6 +3,8 @@ const FIELDS = [
   ["PLANE LATITUDE", "degrees", "FLOAT64"],
   ["PLANE LONGITUDE", "degrees", "FLOAT64"],
   ["PLANE ALTITUDE", "feet", "FLOAT64"],
+  ["INDICATED ALTITUDE", "feet", "FLOAT64"],
+  ["PRESSURE ALTITUDE", "feet", "FLOAT64"],
   ["PLANE HEADING DEGREES TRUE", "degrees", "FLOAT64"],
   ["GROUND VELOCITY", "knots", "FLOAT64"],
   ["AIRSPEED INDICATED", "knots", "FLOAT64"],
@@ -49,7 +51,7 @@ function createSimBridge(publish, load = () => import("node-simconnect")) {
           const b = packet.data;
           // Read order must match FIELDS.
           const data = {
-            latitude: b.readFloat64(), longitude: b.readFloat64(), altitudeFt: b.readFloat64(),
+            latitude: b.readFloat64(), longitude: b.readFloat64(), altitudeFt: b.readFloat64(), indicatedAltitudeFt: b.readFloat64(), pressureAltitudeFt: b.readFloat64(),
             headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), indicatedAirspeedKt: b.readFloat64(),
             verticalSpeedFpm: b.readFloat64(), onGround: !!b.readInt32(), callsign: b.readString32().trim(), aircraftTitle: b.readString256().trim(), engineCount: b.readInt32()
           };
