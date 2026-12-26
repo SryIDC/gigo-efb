@@ -1,4 +1,5 @@
 import { initAirportSearch } from "./airport-search.js";
+import airports from "./data/airports.js";
 import { decodeMetar } from "./metar.js";
 import { parseOfp } from "./ofp.js";
 import { profiles, profileFor } from "./checklists.js";
