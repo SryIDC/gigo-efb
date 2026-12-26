@@ -1,7 +1,7 @@
 // VATGlasses-compatible sector data adapter. Load a region bundle supplied/hosted with permission.
 // Expected bundle: { airspace, groups, positions, ownership } from the documented VG JSON format.
 export async function loadVatGlassesDataset(url) {
-  if (!url || !/^https?:\\/\\//i.test(url)) throw new Error("Enter a valid HTTPS dataset URL.");
+  if (!url || !/^https?:\/\//i.test(url)) throw new Error("Enter a valid HTTPS dataset URL.");
   const response = await fetch(url, { cache: "no-store" });
   if (!response.ok) throw new Error("Dataset request failed (HTTP " + response.status + ").");
   const data = await response.json();
