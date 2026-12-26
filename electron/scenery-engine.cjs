@@ -1,34 +1,8 @@
-# Gigo EFB — Simulator Scenery Engine
-
-This module adds an original, local-first airport-data extraction and cache pipeline.
-It does not bundle SOQA code, WASM, or proprietary simulator assets.
-
-## Data strategy
-
-1. **SimConnect facility API (native, preferred):** request airport facility lists and taxiway/runway/parking facility records from MSFS. This is the authoritative source for route graph nodes and edges when the SDK provides them.
-2. **Scenery package inventory:** identify the user's Official and Community packages, record package metadata and airport ICAO candidates, and avoid copying protected assets.
-3. **Airport scenery parser/export adapter:** a separate adapter can later ingest user-authorized SDK exports or permitted BGL-derived data into the normalized schema. Raw BGL parsing is not implemented in this first module.
-4. **Cache & normalization:** store JSON per ICAO under Electron userData, version the schema, report source/coverage and never silently fabricate missing taxiways.
-5. **Fallback:** existing OSM data remains explicitly labeled fallback, not simulator-extracted geometry.
-
-## Normalized schema
-
-- airport: ICAO, name, source, simulator version, extracted timestamp
-- runways: identifiers, endpoints, heading, length, width, elevation
-- taxiway nodes: stable ID, lat/lon, source facility ID, node type
-- taxiway edges: from/to, name/designator, surface, source ID, geometry
-- parking: stand name/type, lat/lon, heading
-- scenery objects: category, transform, optional bounding geometry, source package
-- coverage: which layers were present, warnings, completeness score
-
-## Current implementation scope
-
-The first deliverable is a safe engine foundation: package discovery, normalized airport data validation, local cache, import/export JSON, status reporting, and a SimConnect facility adapter interface. Actual MSFS facility enumeration depends on the native SimConnect SDK bindings and must be validated in a live simulator session. BGL parsing and extracting rendered markings are future adapter work; do not claim those are already extracted.
-
-## Setup
-
-Run the EFB on Windows with MSFS 2024 installed. The engine can inventory Community/Official packages when the simulator package roots are found. It stores generated cache files in Electron's app userData directory.
-
-## Safety / licensing
-
-Use the data for flight simulation only. Do not redistribute simulator scenery files, proprietary assets, or SOQA components. Verify extracted taxi routes against current charts and ATC instructions; this is not a real-world navigation product.
+const fs=require("node:fs"),path=require("node:path"),os=require("node:os"),crypto=require("node:crypto");
+const SCHEMA_VERSION=1,ICAO_RE=/^[A-Z0-9]{4}$/;
+function readJson(p){try{return JSON.parse(fs.readFileSync(p,"utf8"))}catch{return null}}
+function packageRoots(){const h=os.homedir(),l=process.env.LOCALAPPDATA||path.join(h,"AppData","Local"),r=process.env.APPDATA||path.join(h,"AppData","Roaming"),pf=process.env.ProgramFiles||"C:\\Program Files";return [...new Set([path.join(l,"Packages","Microsoft.Limitless_8wekyb3d8bbwe","LocalCache","Packages"),path.join(pf,"Microsoft Flight Simulator 2024"),path.join(pf,"Steam","steamapps","common","MicrosoftFlightSimulator2024"),path.join(r,"Microsoft Flight Simulator 2024"),path.join(l,"Microsoft Flight Simulator 2024")])]}
+function findPackageFolders(){const out=[];for(const root of packageRoots()){if(!fs.existsSync(root))continue;for(const dir of [root,path.join(root,"Community"),path.join(root,"Official")]){if(!fs.existsSync(dir))continue;let entries=[];try{entries=fs.readdirSync(dir,{withFileTypes:true})}catch{}for(const e of entries){if(!e.isDirectory())continue;const folder=path.join(dir,e.name),manifest=readJson(path.join(folder,"manifest.json")),layout=readJson(path.join(folder,"layout.json"));if(manifest||layout)out.push({folder,kind:/community/i.test(dir)?"community":/official/i.test(dir)?"official":"package",name:manifest?.title||manifest?.package_name||e.name,creator:manifest?.creator||null,version:manifest?.package_version||null,hasLayout:!!layout,layoutHash:layout?crypto.createHash("sha256").update(JSON.stringify(layout)).digest("hex"):null})}}return out}
+function normalizeAirport(raw){if(!raw||typeof raw!=="object")throw Error("Airport data must be an object");const icao=String(raw.icao||"").toUpperCase();if(!ICAO_RE.test(icao))throw Error("ICAO must be four alphanumeric characters");const list=k=>Array.isArray(raw[k])?raw[k]:[],coord=p=>Number.isFinite(p?.lat)&&Number.isFinite(p?.lon)&&Math.abs(p.lat)<=90&&Math.abs(p.lon)<=180,nodes=list("taxiwayNodes").filter(coord).map((n,i)=>({id:String(n.id??"n"+i),lat:n.lat,lon:n.lon,type:n.type||"taxiway",facilityId:n.facilityId??null})),ids=new Set(nodes.map(n=>n.id)),edges=list("taxiwayEdges").filter(e=>ids.has(String(e.from))&&ids.has(String(e.to))).map(e=>({from:String(e.from),to:String(e.to),name:e.name||"",designator:e.designator||"",surface:e.surface??null,sourceId:e.sourceId??null,geometry:Array.isArray(e.geometry)?e.geometry.filter(coord):[]})),runways=list("runways").filter(r=>coord(r.start)&&coord(r.end)),parking=list("parking").filter(coord);return{schemaVersion:SCHEMA_VERSION,icao,name:raw.name||icao,source:raw.source||"unknown",simulatorVersion:raw.simulatorVersion||null,extractedAt:raw.extractedAt||new Date().toISOString(),runways,taxiwayNodes:nodes,taxiwayEdges:edges,parking,sceneryObjects:list("sceneryObjects"),coverage:{nodes:nodes.length,edges:edges.length,runways:runways.length,parking:parking.length,hasTaxiNetwork:nodes.length>1&&edges.length>0,warnings:list("warnings").map(String)}}}
+function createSceneryEngine({userDataPath,facilityProvider=null}={}){const cacheRoot=path.join(userDataPath||path.join(os.homedir(),".gigo-efb"),"scenery-cache"),file=icao=>path.join(cacheRoot,icao+".json");function save(raw){const a=normalizeAirport(raw);fs.mkdirSync(cacheRoot,{recursive:true});const tmp=file(a.icao)+".tmp";fs.writeFileSync(tmp,JSON.stringify(a,null,2));fs.renameSync(tmp,file(a.icao));return a}function load(icao){icao=String(icao||"").toUpperCase();if(!ICAO_RE.test(icao))throw Error("Invalid ICAO");const a=readJson(file(icao));return a?normalizeAirport(a):null}async function extract(icao){icao=String(icao||"").toUpperCase();if(!ICAO_RE.test(icao))throw Error("Invalid ICAO");if(!facilityProvider)return{ok:false,state:"adapter-unavailable",icao,message:"SimConnect facility enumeration adapter not connected; no airport data fabricated.",cached:load(icao)};const raw=await facilityProvider(icao);return raw?{ok:true,airport:save({...raw,icao,source:raw.source||"msfs-simconnect"})}:{ok:false,state:"not-found",icao}}function exportAirport(icao,dest){const a=load(icao);if(!a)throw Error("No cached airport "+icao);fs.writeFileSync(dest,JSON.stringify(a,null,2));return dest}function importAirport(p){return save(JSON.parse(fs.readFileSync(p,"utf8")))}return{inventory:findPackageFolders,load,save,extract,exportAirport,importAirport,cacheRoot}}
+module.exports={createSceneryEngine,normalizeAirport,findPackageFolders,packageRoots,SCHEMA_VERSION};
