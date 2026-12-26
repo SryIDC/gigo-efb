@@ -8,7 +8,9 @@ const FIELDS = [
   ["AIRSPEED INDICATED", "knots", "FLOAT64"],
   ["VERTICAL SPEED", "feet per minute", "FLOAT64"],
   ["SIM ON GROUND", "bool", "INT32"],
-  ["ATC ID", null, "STRING32"]
+  ["ATC ID", null, "STRING32"],
+  ["TITLE", null, "STRING256"],
+  ["NUMBER OF ENGINES", "number", "INT32"]
 ];
 const ID = 1;
 
@@ -49,7 +51,7 @@ function createSimBridge(publish, load = () => import("node-simconnect")) {
           const data = {
             latitude: b.readFloat64(), longitude: b.readFloat64(), altitudeFt: b.readFloat64(),
             headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), indicatedAirspeedKt: b.readFloat64(),
-            verticalSpeedFpm: b.readFloat64(), onGround: !!b.readInt32(), callsign: b.readString32().trim()
+            verticalSpeedFpm: b.readFloat64(), onGround: !!b.readInt32(), callsign: b.readString32().trim(), aircraftTitle: b.readString256().trim(), engineCount: b.readInt32()
           };
           set("connected", "Connected to MSFS.", data);
         } catch (error) { set(status.state, "Could not read simulator data: " + error.message); }
