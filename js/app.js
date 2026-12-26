@@ -954,15 +954,16 @@ function validTaxiSurface(data) {
 async function loadTaxiSurfaceFromOpenStreetMap(icao) {
   const code=String(icao||"").trim().toUpperCase();
   if(!/^[A-Z]{4}$/.test(code))throw new Error("Enter a valid 4-letter ICAO code.");
-  const query=`[out:json][timeout:45];(area["icao"="${code}"]["aeroway"="aerodrome"];area["ref"="${code}"]["aeroway"="aerodrome"];)->.apt;(way(area.apt)["aeroway"~"^(runway|taxiway|apron|holding_position)$"];node(area.apt)["aeroway"~"^(parking_position|holding_position)$"];);out geom;`;
-  const endpoints=["https://overpass-api.de/api/interpreter","https://overpass.kumi.systems/api/interpreter","https://overpass.nchc.org.tw/api/interpreter"];
-  let result=null,lastError=null;
-  for(const endpoint of endpoints){try{const response=await fetch(endpoint,{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8","Accept":"application/json"},body:"data="+encodeURIComponent(query)});if(!response.ok){lastError=new Error("Overpass HTTP "+response.status);continue;}result=await response.json();break;}catch(e){lastError=e;}}
-  if(!result)throw new Error("OSM lookup failed on all Overpass mirrors: "+(lastError?.message||"network error"));
+  const query=`[out:json][timeout:50];(area["icao"="${code}"]["aeroway"="aerodrome"];area["ref"="${code}"]["aeroway"="aerodrome"];)->.apt;(way(area.apt)["aeroway"~"^(runway|taxiway|taxilane|apron|holding_position|terminal)$"];node(area.apt)["aeroway"~"^(parking_position|gate|holding_position)$"];relation(area.apt)["aeroway"~"^(runway|taxiway|taxilane|apron|terminal)$"];);out geom;`;
+  const result=window.flightdeckBuildInfo?.osmSurface?await window.flightdeckBuildInfo.osmSurface(query):await (async()=>{const response=await fetch("https://overpass-api.de/api/interpreter",{method:"POST",headers:{"Content-Type":"application/x-www-form-urlencoded;charset=UTF-8","Accept":"application/json"},body:new URLSearchParams({data:query})});if(!response.ok)throw new Error("Overpass HTTP "+response.status+"; desktop build enables identified API requests.");return response.json();})();
   const features=[];
-  for(const el of result.elements||[]){const p={...el.tags,osm_id:el.id,osm_type:el.type};if(el.type==="way"&&el.geometry?.length>1){const coords=el.geometry.map(pt=>[pt.lon,pt.lat]);const kind=String(el.tags?.aeroway||"");if(["apron","runway"].includes(kind)&&coords.length>=4&&coords[0][0]===coords.at(-1)[0]&&coords[0][1]===coords.at(-1)[1])features.push({type:"Feature",properties:p,geometry:{type:"Polygon",coordinates:[coords]}});else features.push({type:"Feature",properties:p,geometry:{type:"LineString",coordinates:coords}});}else if(el.type==="node"&&Number.isFinite(el.lon)&&Number.isFinite(el.lat))features.push({type:"Feature",properties:p,geometry:{type:"Point",coordinates:[el.lon,el.lat]}});}
-  if(!features.length)throw new Error("No mapped airport surface features for "+code+". OSM coverage may be incomplete.");
-  return {airport:code,source:"OpenStreetMap",airac:"OSM community data",geojson:{type:"FeatureCollection",features}};
+  for(const el of result.elements||[]){const tags=el.tags||{},p={...tags,osm_id:el.id,osm_type:el.type,featureType:tags.aeroway||"surface"};p.display_label=String(tags.ref||tags.local_ref||tags.name||tags.gate||tags.label||"").trim();
+    if(el.type==="way"&&el.geometry?.length>1){const coords=el.geometry.map(pt=>[pt.lon,pt.lat]);const kind=String(tags.aeroway||"");if(["apron","runway","terminal"].includes(kind)&&coords.length>=4&&coords[0][0]===coords.at(-1)[0]&&coords[0][1]===coords.at(-1)[1])features.push({type:"Feature",properties:p,geometry:{type:"Polygon",coordinates:[coords]}});else features.push({type:"Feature",properties:p,geometry:{type:"LineString",coordinates:coords}});}
+    else if(el.type==="node"&&Number.isFinite(el.lon)&&Number.isFinite(el.lat))features.push({type:"Feature",properties:p,geometry:{type:"Point",coordinates:[el.lon,el.lat]}});
+    else if(el.type==="relation")for(const member of el.members||[])if(member.type==="way"&&member.geometry?.length>1)features.push({type:"Feature",properties:{...p,relation_id:el.id},geometry:{type:"LineString",coordinates:member.geometry.map(pt=>[pt.lon,pt.lat])}});
+  }
+  if(!features.length)throw new Error("No mapped surface features for "+code+". OSM aerodrome boundaries or surface data may be incomplete.");
+  return {airport:code,source:"OpenStreetMap",sourceTimestamp:result.osm3s?.timestamp_osm_base||null,geojson:{type:"FeatureCollection",features}};
 }
 function drawTaxiSurface() {
   if(!taxiMap||!taxiMap.isStyleLoaded())return;
