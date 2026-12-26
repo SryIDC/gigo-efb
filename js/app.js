@@ -349,7 +349,8 @@ function renderEvents() {
     const airports = (event.airports || []).map(a => a.icao).filter(Boolean).join(" · ");
     const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" / ")).filter(Boolean).join(", ");
     const banner = event.banner && /^https:\/\//i.test(event.banner) ? h("img", { className: "event-banner", src: event.banner, alt: "", loading: "lazy" }) : null;
-    const routeList = (event.routes || []).map(route => (route.departure || "?") + " → " + (route.arrival || "?") + (route.route ? " · " + route.route : "")).join("\n");
+    const routeList = (event.routes || []).map(route => (route.departure || "?") + " → " + (route.arrival || "?") + (route.route ? " · " + route.route : "")).join("
+");
     const description = String(event.short_description || event.description || "No event description provided.").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim();
     const link = /^https:\/\/(my\.vatsim\.net|vatsim\.net)\//i.test(event.link || "") ? event.link : "https://my.vatsim.net/events";
     return h("article", { className: "card event-card" }, banner,
@@ -680,7 +681,8 @@ function monitorSample(d) {
 }
 $("clearMonitor").onclick=()=>{monitorRecords={takeoff:null,landing:null};write(MONITOR_KEY,monitorRecords);renderMonitor();toast("Recorded takeoff and landing data cleared.");};
 renderMonitor();
-\n// ---------- simulator link ----------
+
+// ---------- simulator link ----------
 function renderSim(s) {
   $("simState").textContent = s.state === "connected" ? "Connected" : s.state === "connecting" ? "Connecting" : s.state === "error" ? "Error" : "Not connected";
   $("simState").className = `chip${s.connected ? " ok" : s.state === "error" ? " warn" : ""}`;
@@ -693,7 +695,8 @@ function renderSim(s) {
     stat("Heading (true)", `${nf((d.headingTrue + 360) % 360)}°`), stat("Ground speed", `${nf(d.groundSpeedKt)} kt`),
     stat("Indicated airspeed", `${nf(d.indicatedAirspeedKt)} kt`), stat("Vertical speed", `${nf(d.verticalSpeedFpm)} fpm`),
     stat("Callsign", d.callsign), stat("State", d.onGround ? "On ground" : "Airborne")] : []));
-  setOwnAircraft(d);\n  monitorSample(d);
+  setOwnAircraft(d);
+  monitorSample(d);
 }
 async function refreshSimlink() {
   const { running } = await desktop.simlinkStatus();
