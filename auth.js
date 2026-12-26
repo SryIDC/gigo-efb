@@ -1,4 +1,4 @@
-import { createClient } from "https://esm.sh/@supabase/supabase-js@2";
+import { createClient } from "./vendor/supabase.js";
 import { SUPABASE_URL, SUPABASE_ANON_KEY } from "./auth-config.js";
 
 const configured = SUPABASE_URL.startsWith("https://") && !SUPABASE_URL.includes("YOUR_PROJECT_ID") && !SUPABASE_ANON_KEY.includes("YOUR_SUPABASE");
@@ -36,7 +36,7 @@ async function handleOAuthCallback(rawUrl){
     if(accessToken&&refreshToken){
       const {data,error}=await supabase.auth.setSession({access_token:accessToken,refresh_token:refreshToken});
       if(error)throw error;
-      if(data.session)showAccount(data.user);
+      if(data.session){showAccount(data.user);if(hash.get("type")==="recovery")$("recoveryForm").hidden=false}
       return;
     }
     message("OAuth callback received without an authorization code or session tokens.",true);
@@ -49,12 +49,17 @@ $("authForm").addEventListener("submit",async e=>{e.preventDefault();if(!ready()
 $("forgotBtn").addEventListener("click",async()=>{if(!ready())return;const email=$("email").value.trim();if(!email){message("Enter your email address first.",true);return}const {error}=await supabase.auth.resetPasswordForEmail(email,{redirectTo:oauthRedirect()});message(error?error.message:"If an account exists for that email, a password-reset link has been sent.",!!error)});
 function showAccount(user){sessionStorage.setItem("flightdeck.auth.gate","1");const pilotId=user.user_metadata?.simbrief_pilot_id;if(pilotId)localStorage.setItem("flightdeck.simbrief.userid.v1",pilotId);$("authCard").style.display="none";$("accountCard").style.display="block";$("userName").textContent=user.user_metadata?.display_name||user.user_metadata?.full_name||user.email?.split("@")[0]||"Pilot";$("userEmail").textContent=user.email||"Email not shared by provider";$("userProvider").textContent="Signed in · "+(user.app_metadata?.provider||"email");$("avatar").src=user.user_metadata?.avatar_url||user.user_metadata?.picture||"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='32' fill='%23274a56'/%3E%3Ctext x='32' y='42' font-size='30' text-anchor='middle' fill='%2370d4e4'%3E✈%3C/text%3E%3C/svg%3E"}
 $("signOutBtn").addEventListener("click",async()=>{if(supabase)await supabase.auth.signOut();sessionStorage.removeItem("flightdeck.auth.gate");$("accountCard").style.display="none";$("authCard").style.display="block";setMode("login")});
-$("continueBtn").addEventListener("click",()=>location.href="index.html");
+// The dashboard sends visitors here with ?next=#page, so a saved session continues straight back.
+const next=new URLSearchParams(location.search).get("next");
+const dashboard="index.html"+(/^#[a-z]+$/.test(next||"")?next:"");
+// Read before the auth client removes it from the address.
+const recovering=location.hash.includes("type=recovery");
+$("continueBtn").addEventListener("click",()=>location.href=dashboard);
 $("accountSettingsBtn").addEventListener("click",()=>location.href="account-settings.html");
 $("recoveryForm").addEventListener("submit",async e=>{e.preventDefault();const {error}=await supabase.auth.updateUser({password:$("recoveryPassword").value});if(error){$("accountMessage").textContent=error.message}else{$("recoveryForm").hidden=true;$("accountMessage").textContent="Password updated."}$("accountMessage").style.display="block"});
 setMode("login");
 if(supabase){
   // Registered before getSession so a password-reset link is not missed.
   supabase.auth.onAuthStateChange((event,session)=>{if(session)showAccount(session.user);if(event==="PASSWORD_RECOVERY")$("recoveryForm").hidden=false});
-  const {data:{session}}=await supabase.auth.getSession();if(session)showAccount(session.user);
+  const {data:{session}}=await supabase.auth.getSession();if(session){showAccount(session.user);if(next&&!recovering&&$("recoveryForm").hidden)location.replace(dashboard)}
 }else message("Accounts are not configured. Check auth-config.js.",true);

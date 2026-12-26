@@ -1,7 +1,7 @@
 import { decodeMetar } from "./metar.js";
 import { parseOfp } from "./ofp.js";
 import { profiles, profileFor } from "./checklists.js";
-import { startRadar, stopRadar } from "./radar.js";
+import { startRadar, stopRadar, setOwnAircraft, setPlannedRoute } from "./radar.js";
 
 const $ = id => document.getElementById(id);
 /** Builds elements with text nodes only, so stored or remote text is never parsed as HTML. */
@@ -69,7 +69,7 @@ function show(name) {
   $("title").textContent = $(`page-${page}`).dataset.title;
   if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
   if (page === "weather" || page === "overview") loadFlightWeather();
-  if (page === "radar") startRadar(api); else stopRadar();
+  if (page === "radar") { startRadar(api); loadVatsimAccount(); } else stopRadar();
   window.scrollTo(0, 0);
 }
 document.querySelectorAll(".sidebar [data-page]").forEach(b => (b.onclick = () => show(b.dataset.page)));
@@ -111,12 +111,15 @@ function renderFlight() {
   $("hero").replaceChildren(...hero);
   $("routeMap").replaceChildren(routeMap());
   $("chartMap").replaceChildren(routeMap());
-  renderOfp(); renderReadiness(); matchChecklist();
+  renderOfp(); renderReadiness(); matchChecklist(); setPlannedRoute(plannedPoints());
 }
 
-function routeMap() {
-  const points = (ofp ? [{ ...ofp.origin, ident: ofp.origin.icao }, ...ofp.fixes, { ...ofp.destination, ident: ofp.destination.icao }] : [])
+function plannedPoints() {
+  return (ofp ? [{ ...ofp.origin, ident: ofp.origin.icao }, ...ofp.fixes, { ...ofp.destination, ident: ofp.destination.icao }] : [])
     .filter(p => p.lat !== null && p.lon !== null);
+}
+function routeMap() {
+  const points = plannedPoints();
   if (points.length < 2) return empty("Import a SimBrief OFP to plot your route.");
   // Unwrap longitudes so routes crossing the date line stay continuous.
   const lons = [];
@@ -283,7 +286,7 @@ function weatherCard(label, icao, entry, span) {
   node.classList.add(span);
   const data = entry?.data, metar = data?.metar ? decodeMetar(data.metar) : null;
   node.append(h("div", { className: "row between" }, h("h2", {}, `${label} · ${icao}`), metar?.category && h("span", { className: `chip ${metar.category}` }, metar.category)));
-  if (!entry || entry.loading) node.append(h("p", { className: "muted" }, "Loading report…"));
+  if (!entry || (entry.loading && !data)) node.append(h("p", { className: "muted" }, "Loading report…"));
   else if (entry.error) node.append(h("p", { className: "error" }, entry.error));
   else {
     if (metar) {
@@ -321,7 +324,7 @@ function renderWeather() {
 async function loadWeather(icao, force = false) {
   const cached = wx.get(icao);
   if (cached?.loading || (!force && cached?.data && Date.now() - cached.at < 5 * 60000)) return renderWeather();
-  wx.set(icao, { loading: true }); renderWeather();
+  wx.set(icao, { ...cached, loading: true }); renderWeather();
   try {
     const result = await api("weather", { icao });
     wx.set(icao, result.status === 200 ? { data: result.body, at: Date.now() } : { error: result.body.error || "Weather unavailable." });
@@ -469,6 +472,69 @@ $("saveProfile").onclick = () => {
   save(); toast("Profile saved");
 };
 
+// ---------- simulator link ----------
+function renderSim(s) {
+  $("simState").textContent = s.state === "connected" ? "Connected" : s.state === "connecting" ? "Connecting" : s.state === "error" ? "Error" : "Not connected";
+  $("simState").className = `chip${s.connected ? " ok" : s.state === "error" ? " warn" : ""}`;
+  $("simMessage").textContent = s.message;
+  $("simConnect").disabled = s.connected || s.state === "connecting";
+  $("simDisconnect").disabled = !s.connected && s.state !== "connecting";
+  const d = s.data;
+  $("simData").replaceChildren(...(d ? [
+    stat("Position", `${d.latitude.toFixed(4)}, ${d.longitude.toFixed(4)}`), stat("Altitude", `${nf(d.altitudeFt)} ft`),
+    stat("Heading (true)", `${nf((d.headingTrue + 360) % 360)}°`), stat("Ground speed", `${nf(d.groundSpeedKt)} kt`),
+    stat("Indicated airspeed", `${nf(d.indicatedAirspeedKt)} kt`), stat("Vertical speed", `${nf(d.verticalSpeedFpm)} fpm`),
+    stat("Callsign", d.callsign), stat("State", d.onGround ? "On ground" : "Airborne")] : []));
+  setOwnAircraft(d);
+}
+async function refreshSimlink() {
+  const { running } = await desktop.simlinkStatus();
+  $("simlinkState").textContent = running ? "Running" : "Not running";
+  $("simlinkState").className = `chip${running ? " ok" : ""}`;
+}
+function setupSimLink() {
+  if (!desktop?.simConnectConnect) {
+    $("simMessage").textContent = "The simulator link works in the Windows desktop app.";
+    $("simConnect").disabled = $("simDisconnect").disabled = true;
+    $("simlinkState").textContent = "Desktop app only";
+    return;
+  }
+  desktop.onSimConnectStatus(renderSim);
+  desktop.simConnectStatus().then(renderSim);
+  $("simConnect").onclick = async () => renderSim(await desktop.simConnectConnect());
+  $("simDisconnect").onclick = async () => renderSim(await desktop.simConnectDisconnect());
+  setInterval(() => { if (!$("page-sim").hidden) refreshSimlink(); }, 5000);
+  window.addEventListener("hashchange", () => { if (location.hash === "#sim") refreshSimlink(); });
+  refreshSimlink();
+}
+
+// ---------- VATSIM account ----------
+function showVatsimAccount(a) {
+  $("vatsimAccount").textContent = a.connected ? `Connected as ${a.name} · CID ${a.cid}${a.rating ? ` · ${a.rating}` : ""}`
+    : a.configured ? "VATSIM account not connected. Traffic does not need it." : "VATSIM sign-in is not set up on the server yet. Traffic does not need it.";
+  $("vatsimLogin").hidden = a.connected || !a.configured;
+  $("vatsimLogout").hidden = !a.connected;
+}
+async function loadVatsimAccount() {
+  try {
+    showVatsimAccount(desktop?.vatsimAccount ? await desktop.vatsimAccount() : await (await fetch("/api/vatsim/oauth/me", { cache: "no-store" })).json());
+  } catch { showVatsimAccount({ connected: false, configured: false }); }
+}
+$("vatsimLogin").onclick = async () => {
+  if (desktop?.vatsimLogin) showVatsimAccount(await desktop.vatsimLogin());
+  else location.href = "/api/vatsim/oauth/start";
+};
+$("vatsimLogout").onclick = async () => {
+  if (desktop?.vatsimLogout) return showVatsimAccount(await desktop.vatsimLogout());
+  await fetch("/api/vatsim/oauth/logout", { method: "POST" });
+  loadVatsimAccount();
+};
+
+// Keep the flight's weather current while it is on screen.
+setInterval(() => {
+  if (!document.hidden && (!$("page-overview").hidden || !$("page-weather").hidden)) loadFlightWeather(true);
+}, 60000);
+
 // ---------- GSX, launcher, version ----------
 $("gsxConnect").onclick = () => {
   $("gsxFrame").hidden = false;
@@ -482,7 +548,7 @@ async function setupSim() {
   if (!desktop?.launchSim) {
     hint.textContent = "Launching programs works in the Windows desktop app.";
     launch.disabled = true;
-    document.querySelectorAll("[data-app] button").forEach(b => (b.disabled = true));
+    document.querySelectorAll("[data-app] button:not([data-site])").forEach(b => (b.disabled = true));
     return;
   }
   hint.textContent = "No need to locate the simulator file. Choose where you bought it.";
@@ -579,5 +645,5 @@ try {
   if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; } }
 } catch { clearOfp(); }
 applyPrefs(); setInterval(tick, 1000);
-fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim();
+fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
 show(location.hash.slice(1));

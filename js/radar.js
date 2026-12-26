@@ -12,6 +12,7 @@ const feature = (type, coordinates, properties = {}) => ({ type: "Feature", geom
 
 let map, api, airports = {}, airlines = {}, feed = null, transceivers = [], selected = "", follow = false, timer, busy = false, mapReady = false;
 const trails = new Map();
+let own = null, ownTrail = [], planned = [], followOwn = false;
 
 function loadScript(src) {
   return new Promise((resolve, reject) => {
@@ -41,13 +42,17 @@ async function createMap() {
   map.on("load", () => {
     map.addImage("plane", planeImage("#f5d062"));
     map.addImage("plane-on", planeImage("#5cd6e8"));
-    for (const id of ["route", "trail", "atc", "traffic"]) map.addSource(id, { type: "geojson", data: collection([]) });
+    for (const id of ["plan", "route", "trail", "atc", "traffic", "owntrail", "own"]) map.addSource(id, { type: "geojson", data: collection([]) });
+    map.addImage("plane-own", planeImage("#ff7a90"));
+    map.addLayer({ id: "plan", type: "line", source: "plan", paint: { "line-color": "#f5bd62", "line-width": 1.5 } });
     map.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": "#8b99ac", "line-width": 1.5, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#5fd6a0", "line-width": 2.5 } });
     map.addLayer({ id: "atc", type: "circle", source: "atc", paint: { "circle-radius": 7, "circle-color": "#5fd6a0", "circle-opacity": 0.25, "circle-stroke-color": "#5fd6a0", "circle-stroke-width": 1.5 } });
     map.addLayer({ id: "traffic", type: "symbol", source: "traffic", layout: {
       "icon-image": ["case", ["get", "on"], "plane-on", "plane"], "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map",
       "icon-size": ["interpolate", ["linear"], ["zoom"], 2, 0.32, 6, 0.55, 10, 0.8], "icon-allow-overlap": true, "icon-ignore-placement": true } });
+    map.addLayer({ id: "owntrail", type: "line", source: "owntrail", paint: { "line-color": "#ff7a90", "line-width": 2.5 } });
+    map.addLayer({ id: "own", type: "symbol", source: "own", layout: { "icon-image": "plane-own", "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map", "icon-size": 0.8, "icon-allow-overlap": true, "icon-ignore-placement": true } });
     map.on("click", "traffic", e => select(e.features[0].properties.callsign));
     map.on("click", "atc", e => {
       const p = e.features[0].properties;
@@ -57,8 +62,8 @@ async function createMap() {
       map.on("mouseenter", layer, () => (map.getCanvas().style.cursor = "pointer"));
       map.on("mouseleave", layer, () => (map.getCanvas().style.cursor = ""));
     }
-    map.on("dragstart", () => (follow = false));
-    mapReady = true; draw();
+    map.on("dragstart", () => (follow = followOwn = false));
+    mapReady = true; drawOwn(); draw();
   });
 }
 
@@ -105,7 +110,7 @@ function draw() {
 }
 
 function select(callsign, move = false) {
-  selected = callsign; follow = move;
+  selected = callsign; follow = move; followOwn = false;
   const p = feed?.pilots.find(x => x.callsign === callsign);
   if (p && move && map) map.flyTo({ center: [p.longitude, p.latitude], zoom: Math.max(map.getZoom(), 5) });
   draw();
@@ -187,6 +192,36 @@ function search(query) {
   status(`Nothing online matches ${q}.`);
 }
 
+function unwrap(points) {
+  const line = [];
+  for (const [lon, lat] of points) line.push([line.length ? lon + 360 * Math.round((line.at(-1)[0] - lon) / 360) : lon, lat]);
+  return line;
+}
+function drawOwn() {
+  const button = $("radarMine");
+  if (button) button.hidden = !own;
+  if (!mapReady) return;
+  map.getSource("own").setData(collection(own ? [feature("Point", [own.longitude, own.latitude], { heading: own.headingTrue })] : []));
+  map.getSource("owntrail").setData(collection(ownTrail.length > 1 ? [feature("LineString", unwrap(ownTrail))] : []));
+  map.getSource("plan").setData(collection(planned.length > 1 ? [feature("LineString", unwrap(planned))] : []));
+  if (own && followOwn) map.easeTo({ center: [own.longitude, own.latitude], duration: 800 });
+}
+/** Position from the local simulator; null when disconnected. */
+export function setOwnAircraft(data) {
+  // MSFS reports 0,0 while it is in the menus.
+  own = data && (Math.abs(data.latitude) > 0.01 || Math.abs(data.longitude) > 0.01) ? data : null;
+  if (!data) ownTrail = [];
+  else if (own) {
+    const last = ownTrail.at(-1), point = [own.longitude, own.latitude];
+    if (!last || distanceNm([last[1], last[0]], [point[1], point[0]]) > 0.05) ownTrail = [...ownTrail, point].slice(-5000);
+  }
+  drawOwn();
+}
+export function setPlannedRoute(points) {
+  planned = points.map(p => [p.lon, p.lat]);
+  drawOwn();
+}
+
 export async function startRadar(request) {
   api = request;
   if (!map) {
@@ -194,6 +229,12 @@ export async function startRadar(request) {
       [airports, airlines] = await Promise.all([import("./data/airports.js").then(m => m.default), import("./data/airlines.js").then(m => m.default)]);
       await createMap();
     } catch { status("The map could not start on this device."); }
+    $("radarMine").onclick = () => {
+      if (!own || !map) return;
+      select("");
+      followOwn = true;
+      map.flyTo({ center: [own.longitude, own.latitude], zoom: Math.max(map.getZoom(), 8) });
+    };
     $("radarSearch").onsubmit = e => { e.preventDefault(); search($("radarQuery").value); };
   }
   map?.resize();

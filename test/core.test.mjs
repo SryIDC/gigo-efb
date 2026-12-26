@@ -1,3 +1,6 @@
+import { createRequire } from "node:module";
+import { EventEmitter } from "node:events";
+import { sealSession, openSession, vatsimAuth } from "../lib/vatsim-auth.mjs";
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
@@ -108,4 +111,53 @@ test("checklists follow the aircraft type", async () => {
       assert.equal(new Set(phase.items.map(i => i[0])).size, phase.items.length, "duplicate item in " + phase.name);
     }
   }
+});
+
+test("SimConnect bridge reads telemetry, ignores stale sessions and disconnects cleanly", async () => {
+  const { createSimBridge } = createRequire(import.meta.url)("../electron/sim.cjs");
+  const handles = [];
+  const fake = () => {
+    const h = new EventEmitter();
+    h.fields = [];
+    h.addToDataDefinition = (_id, name) => h.fields.push(name);
+    h.requestDataOnSimObject = () => {};
+    h.close = () => h.emit("close");
+    handles.push(h);
+    return h;
+  };
+  const sc = { open: async () => ({ handle: fake() }), Protocol: {}, SimConnectDataType: {}, SimConnectConstants: {}, SimConnectPeriod: {} };
+  const bridge = createSimBridge(() => {}, async () => sc);
+  await Promise.all([bridge.connect(), bridge.connect()]);
+  assert.equal(handles.length, 1);
+  const numbers = [47.4, 8.5, 34000, 270, 450, 280, -500];
+  handles[0].emit("simObjectData", { requestID: 1, data: { readFloat64: () => numbers.shift(), readInt32: () => 0, readString32: () => "SWR1" } });
+  assert.equal(bridge.status().data.altitudeFt, 34000);
+  assert.equal(bridge.status().data.callsign, "SWR1");
+  assert.equal(bridge.disconnect().message, "Disconnected.");
+  assert.equal(bridge.status().data, null);
+  const pending = bridge.connect();
+  bridge.disconnect();
+  await pending;
+  assert.equal(bridge.status().connected, false);
+  const failing = createSimBridge(() => {}, async () => ({ ...sc, open: async () => { throw new Error("ENOENT"); } }));
+  assert.equal((await failing.connect()).state, "error");
+});
+
+test("VATSIM sessions are signed, expire and cannot be edited", async () => {
+  const sealed = await sealSession({ cid: "1", exp: Date.now() + 1000 }, "secret");
+  assert.equal((await openSession(sealed, "secret")).cid, "1");
+  assert.equal(await openSession(sealed, "other"), null);
+  assert.equal(await openSession("e30." + sealed.split(".")[1], "secret"), null);
+  assert.equal(await openSession(sealed, "secret", Date.now() + 5000), null);
+});
+
+test("VATSIM sign-in rejects a wrong state and reports missing setup", async () => {
+  const call = (path, env, init) => vatsimAuth(new Request("https://x.test/api/vatsim/oauth/" + path, init), env);
+  const env = { VATSIM_CONNECT_CLIENT_ID: "id", VATSIM_CONNECT_CLIENT_SECRET: "s" };
+  assert.equal((await call("start", {})).status, 503);
+  assert.match((await call("start", env)).headers.get("location"), /^https:\/\/auth\.vatsim\.net\/oauth\/authorize\?/);
+  assert.equal((await call("callback?code=a&state=b", env)).status, 400);
+  assert.deepEqual(await (await call("me", {})).json(), { configured: false, connected: false });
+  assert.equal((await call("logout", env)).status, 405);
+  assert.equal((await call("logout", env, { method: "POST" })).status, 204);
 });

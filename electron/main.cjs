@@ -1,7 +1,8 @@
-const { app, BrowserWindow, shell, dialog, ipcMain } = require("electron");
+const { app, BrowserWindow, shell, dialog, ipcMain, session } = require("electron");
 const { spawn } = require("node:child_process");
 const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
+const { createSimBridge } = require("./sim.cjs");
 const fs = require("node:fs");
 
 const OAUTH_PROTOCOL = "flightdeck";
@@ -64,8 +65,18 @@ ipcMain.handle("flightdeck:sim-launch", async (_event, edition) => {
   } catch (error) { return { error: error.message }; }
 });
 
-const COMPANIONS = { chaseplane: "ChasePlane", vpilot: "vPilot" };
-ipcMain.handle("flightdeck:app-path", (_event, key) => readAppPaths()[key] || "");
+const COMPANIONS = { chaseplane: "ChasePlane", vpilot: "vPilot", simlink: "Navigraph Simlink" };
+function companionPath(key) {
+  if (!COMPANIONS[key]) return "";
+  const chosen = readAppPaths()[key];
+  if (chosen || key !== "simlink") return chosen || "";
+  return [
+    [process.env.ProgramFiles, "Navigraph", "Simlink"],
+    [process.env.LOCALAPPDATA, "Programs", "Navigraph Simlink"],
+    [process.env.LOCALAPPDATA, "Navigraph", "Simlink"]
+  ].filter(([root]) => root).map(parts => path.join(...parts, "Simlink.exe")).find(file => fs.existsSync(file)) || "";
+}
+ipcMain.handle("flightdeck:app-path", (_event, key) => companionPath(key));
 ipcMain.handle("flightdeck:app-choose", async (_event, key) => {
   if (!COMPANIONS[key]) return { error: "Unknown program." };
   const result = await dialog.showOpenDialog({ title: "Choose " + COMPANIONS[key], properties: ["openFile"], filters: [{ name: "Programs and shortcuts", extensions: ["exe", "lnk"] }] });
@@ -74,7 +85,7 @@ ipcMain.handle("flightdeck:app-choose", async (_event, key) => {
   return { ok: true };
 });
 ipcMain.handle("flightdeck:app-launch", async (_event, key) => {
-  const file = COMPANIONS[key] && readAppPaths()[key];
+  const file = companionPath(key);
   if (!file) return { error: "Choose the program first." };
   const error = await shell.openPath(file);
   return error ? { error } : { ok: true };
@@ -110,6 +121,50 @@ ipcMain.handle("flightdeck:update-check", async () => {
 });
 ipcMain.handle("flightdeck:update-download", () => app.isPackaged ? autoUpdater.downloadUpdate() : { message: "Not packaged" });
 ipcMain.handle("flightdeck:update-install", () => { if (app.isPackaged) autoUpdater.quitAndInstall(); });
+
+
+// MSFS SimConnect telemetry for the user's own aircraft.
+const simBridge = createSimBridge(status => {
+  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("flightdeck:simconnect-status", status);
+});
+ipcMain.handle("flightdeck:simconnect-status", () => simBridge.status());
+ipcMain.handle("flightdeck:simconnect-connect", () => simBridge.connect());
+ipcMain.handle("flightdeck:simconnect-disconnect", () => simBridge.disconnect());
+
+// Navigraph Simlink is a separate app; only report whether its process is running.
+ipcMain.handle("flightdeck:simlink-status", () => new Promise(resolve => {
+  if (process.platform !== "win32") return resolve({ running: false });
+  const child = spawn("tasklist.exe", ["/fo", "csv", "/nh"], { windowsHide: true });
+  let out = "";
+  child.stdout.on("data", d => (out += d));
+  child.on("error", () => resolve({ running: false }));
+  child.on("close", () => resolve({ running: /^"[^"]*simlink[^"]*"/im.test(out) }));
+}));
+
+// VATSIM sign-in happens on the web deployment, in its own window and cookie jar.
+const VATSIM_ORIGIN = "https://gigo-efb.iniyan-at2k7.workers.dev";
+const vatsimSession = () => session.fromPartition("persist:vatsim");
+async function vatsimAccount() {
+  try {
+    const res = await vatsimSession().fetch(VATSIM_ORIGIN + "/api/vatsim/oauth/me", { credentials: "include", cache: "no-store" });
+    return await res.json();
+  } catch { return { configured: false, connected: false }; }
+}
+ipcMain.handle("flightdeck:vatsim-account", vatsimAccount);
+ipcMain.handle("flightdeck:vatsim-login", () => new Promise(resolve => {
+  const win = new BrowserWindow({ width: 520, height: 760, autoHideMenuBar: true, backgroundColor: "#0d1117",
+    webPreferences: { partition: "persist:vatsim", contextIsolation: true, nodeIntegration: false, sandbox: true } });
+  win.webContents.on("did-navigate", (_event, url, code) => {
+    if (code === 200 && url.startsWith(VATSIM_ORIGIN + "/api/vatsim/oauth/callback")) win.close();
+  });
+  win.on("closed", () => resolve(vatsimAccount()));
+  win.loadURL(VATSIM_ORIGIN + "/api/vatsim/oauth/start").catch(() => {});
+}));
+ipcMain.handle("flightdeck:vatsim-logout", async () => {
+  try { await vatsimSession().fetch(VATSIM_ORIGIN + "/api/vatsim/oauth/logout", { method: "POST", credentials: "include" }); } catch {}
+  await vatsimSession().clearStorageData();
+  return vatsimAccount();
+});
 
 function createWindow(openAuth = false) {
   mainWindow = new BrowserWindow({
@@ -167,4 +222,5 @@ else {
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 }
+app.on("will-quit", () => simBridge.disconnect());
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

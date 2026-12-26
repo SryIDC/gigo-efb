@@ -1,4 +1,5 @@
 import { simbrief, weather, vatsim } from "./lib/upstream.mjs";
+import { vatsimAuth } from "./lib/vatsim-auth.mjs";
 
 const NO_STORE = { "cache-control": "no-store" };
 const json = (body, status = 200) => Response.json(body, { status, headers: NO_STORE });
@@ -15,6 +16,7 @@ export default {
       const result = await handler(Object.fromEntries(url.searchParams));
       return json(result.body, result.status);
     }
+    if (url.pathname.startsWith("/api/vatsim/oauth/")) return vatsimAuth(request, env);
     if (url.pathname === "/api/vatsim/webhook") {
       const denied = only("POST");
       if (denied) return denied;

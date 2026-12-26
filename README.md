@@ -16,6 +16,19 @@ Opening `index.html` straight from disk no longer works: browsers block JavaScri
 - Checklists matched to the flight's aircraft (condensed simulator versions, not manufacturer documents)
 - Navigraph Charts and VATSIM Radar in their own windows; MSFS 2024, ChasePlane and vPilot launchers (desktop)
 - Pre-flight readiness, ATC notes, logbook, GSX remote panel
+- Desktop: MSFS SimConnect telemetry with your aircraft on the radar, and Navigraph Simlink launch/status
+- VATSIM Connect sign-in
+
+## Simulator link (desktop)
+Start MSFS, open **Simulator link** and choose **Connect to MSFS**. The connection is read only and local. Simlink is Navigraph's own app; moving-map position in Navigraph Charts needs an eligible subscription.
+
+## VATSIM sign-in setup
+Traffic on the radar is public and needs no sign-in. To enable **Connect VATSIM ID**:
+1. Register an OAuth client with [VATSIM Connect](https://vatsim.dev/services/connect/).
+2. Set its redirect URL to `https://gigo-efb.iniyan-at2k7.workers.dev/api/vatsim/oauth/callback`.
+3. Add the Worker secrets `VATSIM_CONNECT_CLIENT_ID` and `VATSIM_CONNECT_CLIENT_SECRET` (`npx wrangler secret put NAME`).
+
+The session is a signed cookie, so no database is needed. Never ship the client secret in the desktop app.
 
 Data: VATSIM data feed, OpenFreeMap / OpenStreetMap, [mwgg/Airports](https://github.com/mwgg/Airports), [OpenFlights](https://openflights.org/data) airlines, Planespotters.net photos.
 

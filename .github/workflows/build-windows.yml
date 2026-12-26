@@ -6,6 +6,7 @@ on:
     paths:
       - 'index.html'
       - 'modules.html'
+      - 'radar.html'
       - 'auth.html'
       - 'auth.js'
       - 'auth-config.js'
