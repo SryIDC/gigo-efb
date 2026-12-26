@@ -1128,7 +1128,7 @@ function buildTaxiRoute(){
   if(!features.length){if(status)status.textContent="Load airport surface data before drawing a route.";setState("Airport not loaded");return;}
   const tokens=routeTokens($("taxiRouteInput")?.value||"");
   if(!tokens.length){taxiRouteGeoJSON={type:"FeatureCollection",features:[]};drawTaxiRoute();if(status)status.textContent="Enter taxiway identifiers in clearance order.";setState("Route not set");return;}
-  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\\s*/,"").replace(/[^A-Z0-9]/g,"");
+  const norm=value=>String(value||"").toUpperCase().replace(/^(TAXIWAY|TAXILANE|TWY|RUNWAY|RWY)\s*/,"").replace(/[^A-Z0-9]/g,"");
   const labels=f=>{const p=f.properties||{};return [p.ref,p.local_ref,p.name,p.display_label,p.taxiway,p.runway,p.designator].filter(Boolean).map(norm);};
   const lineFeatures=features.filter(f=>["taxiway","taxilane","runway"].includes(String(f.properties?.aeroway||"").toLowerCase())&&["LineString","MultiLineString"].includes(f.geometry?.type));
   const paths=[];
@@ -1141,7 +1141,7 @@ function buildTaxiRoute(){
   const nodeFor=coord=>{let best=-1,bd=snapMeters;for(let i=0;i<nodes.length;i++){const d=distance(nodes[i].coord,coord);if(d<bd){bd=d;best=i;}}if(best>=0)return best;nodes.push({coord:coord.slice(),edges:[]});return nodes.length-1;};
   paths.forEach(p=>{p.nodeIds=p.coords.map(nodeFor);for(let i=1;i<p.coords.length;i++){const a=p.nodeIds[i-1],b=p.nodeIds[i];if(a===b)continue;const len=distance(p.coords[i-1],p.coords[i]);const e={id:edges.length,a,b,path:[p.coords[i-1],p.coords[i]],feature:p.feature,kind:p.kind,label:p.label,length:len};edges.push(e);nodes[a].edges.push(e.id);nodes[b].edges.push(e.id);}});
   const dijkstra=(start,goal,allowed=()=>true)=>{const dist=new Array(nodes.length).fill(Infinity),prev=new Array(nodes.length).fill(null),used=new Set();dist[start]=0;while(used.size<nodes.length){let u=-1,best=Infinity;for(let i=0;i<dist.length;i++)if(!used.has(i)&&dist[i]<best){best=dist[i];u=i;}if(u<0||u===goal)break;used.add(u);for(const ei of nodes[u].edges){const e=edges[ei];if(!allowed(e))continue;const v=e.a===u?e.b:e.a,nd=dist[u]+e.length;if(nd<dist[v]){dist[v]=nd;prev[v]={node:u,edge:ei};}}}if(!Number.isFinite(dist[goal]))return null;const result=[];let at=goal;while(at!==start){const p=prev[at];if(!p)return null;result.unshift(edges[p.edge]);at=p.node;}return result;};
-  const runwayToken=t=>/^(?:RWY|RUNWAY)\\s*/i.test(t)||/^\\d{2}[LRC]?\\/?\\d{2}[LRC]?$/i.test(t);
+  const runwayToken=t=>/^(?:RWY|RUNWAY)\s*/i.test(t)||/^\d{2}[LRC]?\/?\d{2}[LRC]?$/i.test(t);
   const matched=[];
   for(const token of tokens){const key=norm(token),isRunway=runwayToken(token);const candidates=paths.filter(p=>(p.kind==="runway"&&isRunway)||(!isRunway&&(p.kind==="taxiway"||p.kind==="taxilane"))).filter(p=>p.label.includes(key));if(!candidates.length)return fail("No mapped centerline label for "+token+". Refusing to draw an approximate route.");matched.push({token,candidates});}
   // Start near the live aircraft when available; otherwise start at the first clearance segment.
