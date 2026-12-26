@@ -121,38 +121,31 @@ function plannedPoints() {
 }
 function routeMap() {
   const points = plannedPoints();
-  if (points.length < 2) return empty("Import a SimBrief OFP to plot your route.");
-  // Unwrap longitudes so routes crossing the date line stay continuous.
-  const lons = [];
-  for (const p of points) {
-    let lon = p.lon;
-    if (lons.length) lon += 360 * Math.round((lons.at(-1) - lon) / 360);
-    lons.push(lon);
-  }
-  const W = 800, H = 380, pad = 50;
-  const k = Math.cos((points.reduce((a, p) => a + p.lat, 0) / points.length) * Math.PI / 180) || 1;
-  const xs = lons.map(l => l * k), ys = points.map(p => -p.lat);
-  const [minX, maxX, minY, maxY] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
-  const scale = Math.min((W - 2 * pad) / ((maxX - minX) || 1), (H - 2 * pad) / ((maxY - minY) || 1));
-  const xy = i => [W / 2 + (xs[i] - (minX + maxX) / 2) * scale, H / 2 + (ys[i] - (minY + maxY) / 2) * scale];
-  const svg = (tag, attrs, content) => {
-    const node = document.createElementNS("http://www.w3.org/2000/svg", tag);
-    for (const [a, v] of Object.entries(attrs)) node.setAttribute(a, v);
-    if (content) node.textContent = content;
-    return node;
+  if (points.length < 2) return empty("Import a SimBrief OFP to display your route on the OpenStreetMap map.");
+  const host = h("div", { className: "osm-route-map", role: "region", "aria-label": "OpenStreetMap route map" });
+  const mapNode = h("div", { className: "osm-map-canvas" });
+  const attribution = h("div", { className: "osm-map-credit" }, "© OpenStreetMap contributors · Route data from SimBrief");
+  host.append(mapNode, attribution);
+  const init = () => {
+    if (!window.L || !mapNode.isConnected) return;
+    const map = L.map(mapNode, { zoomControl: true, scrollWheelZoom: true, attributionControl: true });
+    L.tileLayer("https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png", {
+      maxZoom: 19, attribution: '&copy; <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer">OpenStreetMap contributors</a>'
+    }).addTo(map);
+    const latlngs = points.filter(p => Number.isFinite(p.lat) && Number.isFinite(p.lon)).map(p => [p.lat, p.lon]);
+    if (latlngs.length < 2) { mapNode.textContent = "Route coordinates are unavailable."; return; }
+    L.polyline(latlngs, { color: "#56d4e7", weight: 3, opacity: .9, smoothFactor: 1 }).addTo(map);
+    points.forEach((p, i) => {
+      if (!Number.isFinite(p.lat) || !Number.isFinite(p.lon)) return;
+      const endpoint = i === 0 || i === points.length - 1;
+      L.circleMarker([p.lat, p.lon], { radius: endpoint ? 6 : 3, color: "#56d4e7", weight: 2, fillColor: "#0b1520", fillOpacity: 1 })
+        .bindTooltip(String(p.ident || ""), { direction: "top", offset: [0, -4] }).addTo(map);
+    });
+    map.fitBounds(L.latLngBounds(latlngs).pad(.18), { maxZoom: 6 });
+    setTimeout(() => map.invalidateSize(), 100);
   };
-  const root = svg("svg", { viewBox: `0 0 ${W} ${H}`, class: "map", role: "img", "aria-label": `Route from ${flight.dep} to ${flight.arr}` });
-  for (let x = 80; x < W; x += 80) root.append(svg("line", { x1: x, y1: 0, x2: x, y2: H, class: "grid" }));
-  for (let y = 76; y < H; y += 76) root.append(svg("line", { x1: 0, y1: y, x2: W, y2: y, class: "grid" }));
-  root.append(svg("polyline", { points: points.map((_, i) => xy(i).join(",")).join(" ") }));
-  points.forEach((p, i) => {
-    const [x, y] = xy(i), end = i === 0 || i === points.length - 1;
-    const dot = svg("circle", { cx: x, cy: y, r: end ? 6 : 3 });
-    dot.append(svg("title", {}, p.ident));
-    root.append(dot);
-    if (end) root.append(svg("text", { x: Math.min(x + 10, W - 45), y: Math.max(y - 10, 16) }, p.ident));
-  });
-  return root;
+  setTimeout(init, 0);
+  return host;
 }
 
 // ---------- SimBrief ----------
