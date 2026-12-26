@@ -26,5 +26,10 @@ contextBridge.exposeInMainWorld("flightdeckBuildInfo", {
   simConnectAuto: enabled => ipcRenderer.invoke("flightdeck:simconnect-auto", enabled),
   onSimConnectStatus: callback => ipcRenderer.on("flightdeck:simconnect-status", (_event, status) => callback(status)),
   simlinkStatus: () => ipcRenderer.invoke("flightdeck:simlink-status"),
-  osmSurface: query => ipcRenderer.invoke("flightdeck:osm-surface", query)
+  osmSurface: query => ipcRenderer.invoke("flightdeck:osm-surface", query),
+  sceneryInventory: () => ipcRenderer.invoke("flightdeck:scenery-inventory"),
+  sceneryCacheLoad: icao => ipcRenderer.invoke("flightdeck:scenery-cache-load", icao),
+  sceneryCacheImport: () => ipcRenderer.invoke("flightdeck:scenery-cache-import"),
+  sceneryCacheExport: icao => ipcRenderer.invoke("flightdeck:scenery-cache-export", icao),
+  sceneryExtract: icao => ipcRenderer.invoke("flightdeck:scenery-extract", icao)
 });
