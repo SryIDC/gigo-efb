@@ -440,7 +440,9 @@ function reportAge({ day, hour, minute }) {
   return Math.max(0, Math.round((now - when) / 60000));
 }
 
-const airports = () => [["Departure", flight.dep], ["Arrival", flight.arr], ["Alternate", flight.altn]].filter(([, c]) => /^[A-Z][A-Z0-9]{3}$/.test(c));
+// Flight-weather cards and automatic refreshes are driven only by a validated imported OFP.
+// A manually saved form or stale local flight fields must not trigger background airport lookups.
+const airports = () => ofp ? [["Departure", ofp.origin.icao], ["Arrival", ofp.destination.icao], ["Alternate", ofp.alternate.icao]].filter(([, c]) => /^[A-Z][A-Z0-9]{3}$/.test(c)) : [];
 let lookup = "";
 function renderWeather() {
   const list = airports();
@@ -462,6 +464,9 @@ async function loadWeather(icao, force = false) {
 }
 function loadFlightWeather(force = false) {
   renderWeather();
+  // No automatic weather calls until an OFP is imported. Explicit ICAO lookup
+  // in the Weather page remains available independently.
+  if (!ofp) return Promise.resolve([]);
   return Promise.all(airports().map(([, c]) => loadWeather(c, force)));
 }
 $("wxForm").onsubmit = event => {
@@ -918,9 +923,12 @@ $("sbId").value = readText(KEYS.pilot) || readText(KEYS.user);
 $("staticId").value = readText(KEYS.static);
 try {
   const stored = read(KEYS.ofp, null);
-  // Only restore the OFP if it still matches the flight on screen.
-  if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; } }
+  // Only restore flight-specific dashboard data when a real imported OFP exists.
+  if (stored) { const p = parseOfp(stored); if (!flight.dep || (p.origin.icao === flight.dep && p.destination.icao === flight.arr)) { ofp = p; rawOfp = stored; flight = { dep:p.origin.icao, arr:p.destination.icao, altn:p.alternate.icao, callsign:p.callsign, aircraft:p.aircraft, cruise:p.cruiseFt ?? "", route:p.route }; } }
 } catch { clearOfp(); }
+// Do not revive stale manually-entered or previously cached flight fields on startup.
+// The dashboard remains blank until the user imports an OFP or explicitly enters a new flight.
+if (!ofp) flight = emptyFlight();
 applyPrefs(); setInterval(tick, 1000);
 setInterval(checkEventReminders, 30000);
 checkEventReminders();
