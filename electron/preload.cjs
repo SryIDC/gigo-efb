@@ -23,6 +23,7 @@ contextBridge.exposeInMainWorld("flightdeckBuildInfo", {
   simConnectStatus: () => ipcRenderer.invoke("flightdeck:simconnect-status"),
   simConnectConnect: () => ipcRenderer.invoke("flightdeck:simconnect-connect"),
   simConnectDisconnect: () => ipcRenderer.invoke("flightdeck:simconnect-disconnect"),
+  simConnectAuto: enabled => ipcRenderer.invoke("flightdeck:simconnect-auto", enabled),
   onSimConnectStatus: callback => ipcRenderer.on("flightdeck:simconnect-status", (_event, status) => callback(status)),
   simlinkStatus: () => ipcRenderer.invoke("flightdeck:simlink-status")
 });
