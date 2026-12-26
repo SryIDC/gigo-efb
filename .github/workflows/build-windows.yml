@@ -16,6 +16,8 @@ on:
       - 'lib/**'
       - 'vendor/**'
       - 'test/**'
+      - 'tests/**'
+      - 'package-lock.json'
       - 'package.json'
       - 'electron/**'
       - 'scripts/**'
