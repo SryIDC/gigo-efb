@@ -955,7 +955,7 @@ function renderIntelligence() {
 }
 const TAXI_SURFACE_KEY = "flightdeck.taxi.surface.geojson.v1";
 let taxiSurface = read(TAXI_SURFACE_KEY, null);
-let taxiMap=null,taxiMarker=null,taxiPlaneNode=null,taxiSurfaceBounds=null;
+let taxiMap=null,taxiMarker=null,taxiPlaneNode=null,taxiSurfaceBounds=null;\nlet taxiFollowAircraft=true,taxiTrackUp=false,taxiNightTheme=false;
 function aircraftVisual(data){
   const title=String(data?.aircraftTitle||efbPlan()?.aircraft||"").toUpperCase();
   const engines=Number(data?.engineCount)||(/(A380|B747|B777|B787|A340|A330|A350|MD11|DC10)/.test(title)?4:/(A320|A321|A319|A220|B737|B757|B767|E190|E195|CRJ|ATR|DASH)/.test(title)?2:1);
@@ -1051,6 +1051,20 @@ function buildTaxiRoute(){
   if(status)status.textContent="Clearance taxiways highlighted in entered order: "+tokens.join(" → ")+" · "+selected.length+" mapped feature(s)."+(missing.length?" Not mapped: "+missing.join(", ")+".":"")+" Only real mapped geometry is highlighted; no guessed connector lines.";
   setState(missing.length?"Partial clearance":"Clearance highlighted",missing.length?"warn":"ok");
 }
+function applyTaxiMapOptions(){
+  if(!taxiMap||!taxiMap.isStyleLoaded())return;
+  const visibility=(ids,on)=>ids.forEach(id=>{if(taxiMap.getLayer(id))taxiMap.setLayoutProperty(id,"visibility",on?"visible":"none");});
+  visibility(["taxi-surface-taxiway-casing","taxi-surface-taxiway-pavement","taxi-surface-taxiway-lines","taxi-surface-taxiway-labels"],$("taxiShowTaxiways")?.checked!==false);
+  visibility(["taxi-surface-runway-fill","taxi-surface-runway-edge","taxi-surface-runway-pavement","taxi-surface-runway-lines","taxi-surface-runway-centerline","taxi-surface-runway-labels","taxi-surface-endpoint-labels"],$("taxiShowRunways")?.checked!==false);
+  visibility(["taxi-surface-gates","taxi-surface-stands","taxi-surface-point-labels","taxi-surface-holdings"],$("taxiShowStands")?.checked!==false);
+  visibility(["taxi-surface-parking-area-fill","taxi-surface-parking-area-edge","taxi-surface-apron-fill","taxi-surface-apron-edge","taxi-surface-terminal-fill"],$("taxiShowAprons")?.checked!==false);
+  visibility(["taxi-route-glow","taxi-route-line","taxi-route-hold-point","taxi-route-hold"],$("taxiShowRoute")?.checked!==false);
+  if(taxiPlaneNode)taxiPlaneNode.style.display=$("taxiShowAircraft")?.checked===false?"none":"";
+  const bg=taxiNightTheme?"#070d16":"#dbe4eb";
+  if(taxiMap.getLayer("taxi-surface-background"))taxiMap.setPaintProperty("taxi-surface-background","background-color",bg);
+  if(taxiMap.getLayer("airport-canvas"))taxiMap.setPaintProperty("airport-canvas","background-color",bg);
+  if(taxiMap.getLayer("airport-osm-basemap")){taxiMap.setPaintProperty("airport-osm-basemap","raster-saturation",taxiNightTheme?-0.9:-0.25);taxiMap.setPaintProperty("airport-osm-basemap","raster-contrast",taxiNightTheme?0.25:0.08);taxiMap.setPaintProperty("airport-osm-basemap","raster-opacity",taxiNightTheme?0.55:0.9);}
+}
 function drawTaxiSurface() {
   if(!taxiMap||!taxiMap.isStyleLoaded())return;
   const data=taxiSurface?.geojson||taxiSurface;
@@ -1105,7 +1119,7 @@ function renderTaxi() {
   stats.replaceChildren(...(d?[stat("Latitude",Number(d.latitude).toFixed(5)),stat("Longitude",Number(d.longitude).toFixed(5)),stat("Heading",nf((d.headingTrue+360)%360)+"°"),stat("Ground speed",nf(d.groundSpeedKt)+" kt"),stat("Ground state",d.onGround?"On surface":"Airborne")]:[stat("Position","Unavailable"),stat("Connection","Connect in Simulator link")]));
   if(!window.maplibregl){host.textContent="Map library unavailable. Check internet access or vendor map assets.";return;}
   if(!taxiMap){host.replaceChildren();taxiMap=new maplibregl.Map({container:host,style:{version:8,sources:{},layers:[{id:"airport-canvas",type:"background",paint:{"background-color":"#0b1118"}}]},center:[80.17,13.08],zoom:10,pitch:0,bearing:0,maxPitch:0,antialias:true,fadeDuration:0,maxTileCacheSize:24});taxiMap.addControl(new maplibregl.NavigationControl({showCompass:false,visualizePitch:false}),"top-right");taxiMap.on("error",()=>{const note=$("taxiNotice");if(note)note.textContent="Map tiles/style could not load. Verify internet access; live SimConnect position remains available in the data panel.";});taxiMap.on("load",()=>{drawTaxiSurface();drawTaxiRoute();});}
-  if(d&&Number.isFinite(d.latitude)&&Number.isFinite(d.longitude)){const pos=[d.longitude,d.latitude];const plane=makeTaxiPlane(d);if(!taxiMarker){taxiMap.setCenter(pos);taxiMap.setZoom(13);taxiMarker=new maplibregl.Marker({element:plane,anchor:"center"}).setLngLat(pos).addTo(taxiMap);}else{taxiMarker.setLngLat(pos);taxiMarker.setRotation(Number(d.headingTrue)||0);taxiMarker.setRotationAlignment("map");taxiMarker.setElement(plane);}}
+  if(d&&Number.isFinite(d.latitude)&&Number.isFinite(d.longitude)){const pos=[d.longitude,d.latitude];const plane=makeTaxiPlane(d);taxiPlaneNode=plane;if(!taxiMarker){if(taxiFollowAircraft){taxiMap.setCenter(pos);taxiMap.setZoom(15);}taxiMarker=new maplibregl.Marker({element:plane,anchor:"center"}).setLngLat(pos).addTo(taxiMap);}else{taxiMarker.setLngLat(pos);taxiMarker.setRotation(Number(d.headingTrue)||0);taxiMarker.setRotationAlignment("map");taxiMarker.setElement(plane);}if(taxiFollowAircraft)taxiMap.easeTo({center:pos,bearing:taxiTrackUp?-(Number(d.headingTrue)||0):0,duration:180});}
   drawTaxiSurface();drawTaxiRoute();
   setTimeout(()=>taxiMap?.resize(),80);
 }
@@ -1159,6 +1173,11 @@ initAirportSearch();
 $("taxiFitMap")?.addEventListener("click",()=>{if(taxiMap&&taxiSurfaceBounds){taxiMap.fitBounds(taxiSurfaceBounds,{padding:36,maxZoom:15,duration:500});}else if(taxiMap&&taxiMarker){taxiMap.easeTo({center:taxiMarker.getLngLat(),zoom:13,duration:500});}});
 $("taxiFullscreen")?.addEventListener("click",async()=>{const host=$("taxiMap");try{if(!document.fullscreenElement)await host.requestFullscreen();else await document.exitFullscreen();}catch(e){toast("Fullscreen is unavailable in this window.");}setTimeout(()=>taxiMap?.resize(),150);});
 document.addEventListener("fullscreenchange",()=>{setTimeout(()=>taxiMap?.resize(),100);const b=$("taxiFullscreen");if(b)b.innerHTML=document.fullscreenElement?"⛶ Exit full screen":"⛶ Full screen";});
+$("taxiFollow")?.addEventListener("click",()=>{taxiFollowAircraft=!taxiFollowAircraft;const b=$("taxiFollow");b.setAttribute("aria-pressed",String(taxiFollowAircraft));b.textContent=taxiFollowAircraft?"⌖ Follow":"⌖ Free pan";if(taxiFollowAircraft&&efbLive&&taxiMap)taxiMap.easeTo({center:[efbLive.longitude,efbLive.latitude],duration:350});});
+$("taxiOrientation")?.addEventListener("click",()=>{taxiTrackUp=!taxiTrackUp;$("taxiOrientation").textContent=taxiTrackUp?"↗ Track Up":"N ↑ North Up";if(taxiMap)taxiMap.easeTo({bearing:taxiTrackUp?-(Number(efbLive?.headingTrue)||0):0,duration:350});});
+$("taxiTheme")?.addEventListener("click",()=>{taxiNightTheme=!taxiNightTheme;$("taxiTheme").textContent=taxiNightTheme?"☾ Night":"☼ Day";applyTaxiMapOptions();});
+$("taxiLayers")?.addEventListener("click",()=>{$("taxiLayerPanel").hidden=!$("taxiLayerPanel").hidden;});
+["taxiShowTaxiways","taxiShowRunways","taxiShowStands","taxiShowAprons","taxiShowRoute","taxiShowAircraft"].forEach(id=>$(id)?.addEventListener("change",applyTaxiMapOptions));
 $("taxiHoldRunway")?.addEventListener("input",()=>{if(taxiRouteTokens.length)buildTaxiRoute();});
 
 $("taxiDrawRoute")?.addEventListener("click",()=>{syncTaxiTokens();buildTaxiRoute();});
