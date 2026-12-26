@@ -40,7 +40,6 @@ export function initAirportSearch() {
       input.dispatchEvent(new Event("change", {bubbles:true}));
       close();
       if (input.id === "wxIcao") input.form?.requestSubmit();
-      else if (input.id === "taxiAirport") input.dispatchEvent(new Event("change", {bubbles:true}));
     };
     const render = () => {
       const q = input.value.trim();
