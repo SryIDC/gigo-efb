@@ -170,7 +170,7 @@ ipcMain.handle("flightdeck:vatsim-logout", async () => {
 function createWindow(openAuth = false) {
   mainWindow = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620,
-    backgroundColor: "#0d1117", title: "FLIGHTDECK EFB", autoHideMenuBar: true,
+    backgroundColor: "#0d1117", title: "Flight EFB", autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
       preload: path.join(__dirname, "preload.cjs")
@@ -201,16 +201,16 @@ function setupAutoUpdates() {
   autoUpdater.autoDownload = false;
   autoUpdater.on("update-available", async info => {
     latestBuildVersion = info.version; broadcastBuildInfo();
-    const choice = await dialog.showMessageBox({ type: "info", buttons: ["Download update", "Later"], defaultId: 0, cancelId: 1, title: "FLIGHTDECK EFB update available", message: "Version " + info.version + " is available. Download and install it now?" });
+    const choice = await dialog.showMessageBox({ type: "info", buttons: ["Download update", "Later"], defaultId: 0, cancelId: 1, title: "Flight EFB update available", message: "Version " + info.version + " is available. Download and install it now?" });
     if (choice.response === 0) autoUpdater.downloadUpdate();
   });
   autoUpdater.on("update-downloaded", async info => {
     latestBuildVersion = info.version;
-    const choice = await dialog.showMessageBox({ type: "info", buttons: ["Restart and install", "Later"], defaultId: 0, cancelId: 1, title: "FLIGHTDECK EFB update ready", message: "Version " + info.version + " downloaded. Restart to install it now?" });
+    const choice = await dialog.showMessageBox({ type: "info", buttons: ["Restart and install", "Later"], defaultId: 0, cancelId: 1, title: "Flight EFB update ready", message: "Version " + info.version + " downloaded. Restart to install it now?" });
     if (choice.response === 0) autoUpdater.quitAndInstall();
   });
   autoUpdater.on("update-not-available", info => { latestBuildVersion = info.version; broadcastBuildInfo(); });
-  autoUpdater.on("error", err => console.warn("FLIGHTDECK updater:", err.message));
+  autoUpdater.on("error", err => console.warn("Flight EFB updater:", err.message));
   autoUpdater.checkForUpdates();
 }
 
