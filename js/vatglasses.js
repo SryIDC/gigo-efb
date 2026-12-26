@@ -2,10 +2,10 @@
 // Expected bundle: { airspace, groups, positions, ownership } from the documented VG JSON format.
 export async function loadVatGlassesDataset(url) {
   if (!url || !/^https?:\/\//i.test(url)) throw new Error("Enter a valid HTTPS dataset URL.");
-  const response = await fetch(url, { cache: "no-store" });
+  const response = await fetch(url, { cache: "force-cache" });
   if (!response.ok) throw new Error("Dataset request failed (HTTP " + response.status + ").");
   const data = await response.json();
-  if (!data || typeof data.airspace !== "object" || typeof data.positions !== "object") {
+  if (!data || !data.airspace || typeof data.airspace !== "object" || !data.positions || typeof data.positions !== "object" || Array.isArray(data.airspace) || Array.isArray(data.positions)) {
     throw new Error("Expected VATGlasses airspace.json and positions.json combined into a region bundle.");
   }
   return data;
@@ -33,7 +33,7 @@ function ownerForSector(key, dataset, controllers) {
   return controllers.find(c => {
     const call = String(c.callsign || "").toUpperCase();
     const prefix = call.split("_")[0], suffix = call.split("_").at(-1);
-    return prefixes.includes(prefix) && suffix === type;
+    return prefixes.some(p => String(p).toUpperCase() === prefix) && suffix === type;
   }) || null;
 }
 export function buildOnlineSectorFeatures(dataset, controllers, transceivers, flightLevel) {
