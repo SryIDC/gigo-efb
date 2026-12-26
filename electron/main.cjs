@@ -124,6 +124,24 @@ function broadcastBuildInfo() {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion });
 }
 ipcMain.handle("flightdeck:build-info", () => ({ version: app.getVersion(), latest: latestBuildVersion }));
+ipcMain.handle("flightdeck:osm-surface", async (_event, query) => {
+  if (typeof query !== "string" || query.length > 12000 || !query.includes("[out:json]")) throw new Error("Invalid airport surface query");
+  const response = await fetch("https://overpass-api.de/api/interpreter", {
+    method: "POST",
+    headers: {
+      "Content-Type": "application/x-www-form-urlencoded;charset=UTF-8",
+      "Accept": "application/json",
+      "User-Agent": "Gigo-EFB/0.2 (+https://github.com/SryIDC/gigo-efb)"
+    },
+    body: new URLSearchParams({ data: query }),
+    signal: AbortSignal.timeout(60000)
+  });
+  if (!response.ok) {
+    const detail = (await response.text()).slice(0, 300);
+    throw new Error("Overpass HTTP " + response.status + (detail ? ": " + detail.replace(/\s+/g, " ") : ""));
+  }
+  return response.json();
+});
 ipcMain.handle("flightdeck:update-check", async () => {
   if (!app.isPackaged) return { message: "Auto-updates are available in the installed packaged app." };
   try { const result = await autoUpdater.checkForUpdates(); return { message: result ? "Update check complete" : "Checking for updates…" }; }
