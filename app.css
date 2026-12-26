@@ -188,3 +188,10 @@ code,.mono{font-variant-numeric:tabular-nums}
 #page-taxi .taxi-map{box-shadow:inset 0 0 0 1px #ffffff08}
 #page-taxi .stats{grid-template-columns:repeat(auto-fit,minmax(135px,1fr))}
 @media(max-width:520px){#page-intelligence #intelWeather .item{grid-template-columns:1fr;align-items:start}}
+
+/* Event reminders and Discord webhook preferences */
+#page-settings #discordWebhook{font-family:var(--mono);font-size:12px}
+#page-settings #discordStatus{min-height:1.3em;overflow-wrap:anywhere}
+#page-settings #testDiscord,#page-settings #saveDiscord{margin-top:8px}
+.event-actions{flex-wrap:wrap;gap:8px}
+.event-actions .btn{white-space:nowrap}
