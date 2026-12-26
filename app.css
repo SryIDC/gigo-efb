@@ -246,3 +246,20 @@ code,.mono{font-variant-numeric:tabular-nums}
 #page-taxi .taxi-route-token{display:inline-flex;align-items:center;gap:5px;padding:5px 9px;border:1px solid #8b5cf680;border-radius:7px;background:#6d28d966;color:#c4b5fd;font:600 12px var(--mono);letter-spacing:.3px}
 #page-taxi .taxi-route-token button{border:0;background:transparent;color:#ddd6fe;padding:0 1px;cursor:pointer;font-size:14px}
 #page-taxi #taxiTokenEntry{flex:1;min-width:140px;border:0;background:transparent;box-shadow:none;padding:5px;color:var(--text);outline:none}
+
+
+/* Airport ICAO autocomplete */
+.icao-search-wrap{position:relative;display:flex;align-items:center;min-width:0}
+.icao-search-wrap>input{width:100%;min-width:0;padding-right:42px!important;text-transform:uppercase;font-family:var(--mono)}
+.icao-search-btn{position:absolute;right:5px;top:50%;transform:translateY(-50%);display:grid;place-items:center;width:30px;height:30px;padding:0;border:0;border-radius:8px;background:transparent;color:var(--muted);cursor:pointer}
+.icao-search-btn:hover{background:var(--surface-2);color:var(--accent)}
+.icao-search-btn svg{width:16px;height:16px;stroke:currentColor;fill:none;stroke-width:2;stroke-linecap:round}
+.airport-suggestions{position:absolute;top:calc(100% + 6px);left:0;right:0;z-index:1000;display:grid;gap:3px;padding:5px;border:1px solid var(--line-2);border-radius:12px;background:var(--surface);box-shadow:0 16px 36px #0009;max-height:260px;overflow:auto}
+.airport-suggestions[hidden]{display:none}
+.airport-suggestion{display:flex;align-items:center;gap:10px;width:100%;padding:9px 10px;border:0;border-radius:8px;background:transparent;color:var(--text);text-align:left;cursor:pointer}
+.airport-suggestion:hover,.airport-suggestion[aria-selected=true]{background:var(--surface-2)}
+.airport-suggestion-code{flex:0 0 52px;font:700 12px var(--mono);color:var(--accent)}
+.airport-suggestion-details{display:grid;gap:2px;min-width:0}
+.airport-suggestion-name{font-size:12px;font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.airport-suggestion-meta{font-size:10px;color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.airport-search-status{padding:9px 10px;font-size:11px;color:var(--muted)}
