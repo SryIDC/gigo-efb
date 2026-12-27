@@ -5,7 +5,7 @@ import { parseOfp } from "./ofp.js";
 import { profiles, profileFor } from "./checklists.js";
 import { startRadar, stopRadar, setOwnAircraft, setPlannedRoute, unwrap } from "./radar.js";
 import { createFlightMonitor } from "./flight-monitor.js";
-import { initTaxi, showTaxi, setTaxiAircraft } from "./taxi.js";
+import { initTaxi, showTaxi, setTaxiAircraft, loadClearance } from "./taxi.js";
 import { initVpilot } from "./vpilot.js";
 
 const desktop = window.flightdeckBuildInfo;
@@ -56,7 +56,7 @@ function show(name) {
   if (page === "radar") { startRadar(api); loadVatsimAccount(); } else stopRadar();
   if (page === "intelligence") renderIntelligence();
   if (page === "monitor") renderMonitor();
-  if (page === "taxi") showTaxi();
+  showTaxi(page === "taxi");
   if (page === "sim") refreshSimlink();
   window.scrollTo(0, 0);
 }
@@ -1092,7 +1092,7 @@ $("testDiscord").onclick=async()=>{if(!saveDiscordSettings())return;try{await po
 // Airport ICAO autocomplete and hands-free lookup UX.
 initAirportSearch();
 initTaxi();
-initVpilot();
+initVpilot(clearance => { show("taxi"); loadClearance(clearance); });
 // Last, so every page's setup above has run before one is shown.
 fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
 show(location.hash.slice(1));

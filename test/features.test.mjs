@@ -5,6 +5,7 @@ import http from "node:http";
 import os from "node:os";
 import path from "node:path";
 import { createRequire } from "node:module";
+import { move } from "../js/geo.js";
 import { parseClearance, surfaceFeatures, buildTaxiGraph, planTaxiRoute, taxiProgress, surfaceAt } from "../js/taxi-route.js";
 import { createFlightMonitor, scoreLanding } from "../js/flight-monitor.js";
 import { weather, vatsimStream } from "../lib/upstream.mjs";
@@ -15,8 +16,8 @@ const require = createRequire(import.meta.url);
 // ---------- taxi assistant ----------
 // Runway 07/25 runs west to east. Taxiway A is parallel, 200 m south. B, C and D join the two
 // at the west end, the middle and the east end. Taxilane K leaves the apron and meets A.
-const at = (x, y) => ({ lat: 12.99 + y / 111320, lon: 80.17 + x / (111320 * Math.cos(12.99 * Math.PI / 180)) });
-const pos = (x, y) => { const p = at(x, y); return [p.lon, p.lat]; };
+const pos = (x, y) => move([80.17, 12.99], x, y);
+const at = (x, y) => { const [lon, lat] = pos(x, y); return { lat, lon }; };
 let nextId = 1;
 const way = (tags, points) => ({ type: "way", id: nextId++, tags, geometry: points.map(p => at(...p)) });
 const row = y => Array.from({ length: 31 }, (_, i) => [-1500 + i * 100, y]);
@@ -32,10 +33,11 @@ const graphOf = elements => buildTaxiGraph(surfaceFeatures(elements));
 const near = (actual, expected, within = 5) => assert.ok(Math.abs(actual - expected) <= within, `${actual} is not within ${within} of ${expected}`);
 
 test("clearance text: full phrases, filler words, runways and repeats", () => {
-  assert.deepEqual(parseClearance("H K M RWY 18L"), { tokens: ["H", "K", "M", "18L"], hold: "" });
-  assert.deepEqual(parseClearance("Taxi via H, K, M, hold short of runway 18L"), { tokens: ["H", "K", "M"], hold: "18L" });
+  const parse = text => { const { tokens, hold } = parseClearance(text); return { tokens, hold }; };
+  assert.deepEqual(parse("H K M RWY 18L"), { tokens: ["H", "K", "M", "18L"], hold: "" });
+  assert.deepEqual(parse("Taxi via H, K, M, hold short of runway 18L"), { tokens: ["H", "K", "M"], hold: "18L" });
   assert.deepEqual(parseClearance("a → b → a - 7").tokens, ["A", "B", "A", "07"]);
-  assert.deepEqual(parseClearance("  "), { tokens: [], hold: "" });
+  assert.deepEqual(parse("  "), { tokens: [], hold: "" });
 });
 
 test("taxi route follows the clearance from the aircraft and stops short of the runway", () => {
@@ -43,8 +45,8 @@ test("taxi route follows the clearance from the aircraft and stops short of the 
   const route = planTaxiRoute(graph, parseClearance("K A B RWY 07"), pos(700, -450));
   assert.equal(route.error, undefined);
   assert.deepEqual(route.legs.map(l => l.token), ["K", "A", "B"]);
-  // 200 or 300 m of K, 2200 m of A and 200 m of B, less the 90 m stop.
-  near(route.lengthM, 300 + 2200 + 200 - 90, 101);
+  // 250 m of K from the aircraft itself, 2200 m of A and 200 m of B, less the 90 m stop.
+  near(route.lengthM, 250 + 2200 + 200 - 90, 3);
   assert.equal(route.hold.mapped, false);
   near(route.hold.coord[1], pos(-1500, -90)[1], 1e-5);
   assert.deepEqual(route.crossings, []);
@@ -58,15 +60,16 @@ test("taxi route uses a mapped holding position and reports runway crossings", (
   assert.equal(route.hold.mapped, true);
   assert.equal(route.hold.label, "B1");
   near(route.hold.coord[1], pos(0, -120)[1], 1e-5);
-  assert.deepEqual(planTaxiRoute(graph, parseClearance("A C Z")).crossings, ["07/25"]);
+  assert.deepEqual(planTaxiRoute(graph, parseClearance("A C Z")).crossings.map(c => [c.name, c.cleared]), [["07/25", false]]);
+  assert.equal(planTaxiRoute(graph, parseClearance("A C cross runway 07 Z")).crossings[0].cleared, true);
 });
 
 test("taxi route refuses unknown and unconnected taxiways instead of guessing", () => {
   const graph = graphOf(airport([way({ aeroway: "taxiway", ref: "X" }, [[3000, 3000], [3100, 3000]])]));
-  assert.match(planTaxiRoute(graph, parseClearance("A Q")).error, /Taxiway Q is not in the map data/);
-  assert.match(planTaxiRoute(graph, parseClearance("A 18L")).error, /Runway 18L is not in the map data/);
+  assert.match(planTaxiRoute(graph, parseClearance("A Q")).error, /Taxiway Q is not in the data/);
+  assert.match(planTaxiRoute(graph, parseClearance("A 18L")).error, /Runway 18L is not in the data/);
   assert.match(planTaxiRoute(graph, parseClearance("A X")).error, /do not connect/);
-  assert.match(planTaxiRoute(graphOf([]), parseClearance("A")).error, /no mapped taxiway/);
+  assert.match(planTaxiRoute(graphOf([]), parseClearance("A")).error, /no taxiway centrelines/);
 });
 
 test("taxi progress names the surface, the next turn and the distance left", () => {
@@ -76,9 +79,11 @@ test("taxi progress names the surface, the next turn and the distance left", () 
   near(p.offM, 3, 1);
   assert.equal(p.next, "B");
   near(p.nextM, 1700, 10);
-  assert.equal(surfaceAt(graph, pos(200, -203)), "A");
-  assert.equal(surfaceAt(graph, pos(200, 0)), "RWY 07/25");
-  assert.equal(surfaceAt(graph, pos(200, -400)), "");
+  assert.equal(p.turn, "right");
+  assert.equal(p.stop.token, "07");
+  assert.equal(surfaceAt(graph, pos(200, -203)).name, "A");
+  assert.equal(surfaceAt(graph, pos(200, 0)).name, "RWY 07/25");
+  assert.equal(surfaceAt(graph, pos(200, -400)).name, "");
 });
 
 test("a large airport is routed quickly", () => {

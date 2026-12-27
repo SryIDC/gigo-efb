@@ -159,7 +159,7 @@ const simBridge = createSimBridge(status => {
   sendToApp("flightdeck:simconnect-status", status);
   // MSFS was closed or restarted: keep looking for it until the user disconnects.
   if (!status.connected && status.state !== "connecting") scheduleSimConnectRetry();
-});
+}, undefined, live => sendToApp("flightdeck:sim-live", live));
 const vpilotBridge = createVpilotBridge({
   token: loadToken(path.join(app.getPath("userData"), "vpilot-token")),
   configFile: path.join(app.getPath("appData"), "FLIGHTDECK", "vpilot-bridge.ini")
@@ -233,7 +233,22 @@ ipcMain.handle("flightdeck:vatsim-logout", async () => {
 
 // Local scenery package inventory and normalized airport cache (no raw asset redistribution).
 const { createSceneryEngine } = require("./scenery-engine.cjs");
-const sceneryEngine = createSceneryEngine({ userDataPath: app.getPath("userData") });
+const sceneryEngine = createSceneryEngine({ userDataPath: app.getPath("userData"), facilityProvider: async icao => {
+  const layout = await simBridge.airport(icao);
+  return layout && { name: layout.name, layout };
+} });
+// Always read again while the simulator is running, because scenery can change. The saved copy is for planning offline.
+ipcMain.handle("flightdeck:sim-airport", async (_event, icao) => {
+  try {
+    if (simBridge.status().connected) {
+      const result = await sceneryEngine.extract(icao);
+      return result.ok ? { source: "simulator", layout: result.airport.layout } : { error: "The simulator has no layout for " + icao + "." };
+    }
+    const saved = sceneryEngine.load(icao);
+    return saved?.layout ? { source: "saved", savedAt: saved.extractedAt, layout: saved.layout } : { error: "The simulator is not connected." };
+  } catch (error) { return { error: error.message }; }
+});
+ipcMain.handle("flightdeck:sim-live", (_event, enabled) => simBridge.setLive(enabled === true));
 ipcMain.handle("flightdeck:scenery-inventory", () => sceneryEngine.inventory());
 ipcMain.handle("flightdeck:scenery-cache-load", (_event, icao) => sceneryEngine.load(icao));
 ipcMain.handle("flightdeck:scenery-cache-import", async () => {

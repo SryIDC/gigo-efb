@@ -1,4 +1,5 @@
 // vPilot inbox. Messages come from the FLIGHTDECK vPilot plugin through the desktop app.
+import { clearanceFromMessage } from "./taxi-route.js";
 import { $, h, empty, toast, readText, write } from "./ui.js";
 
 const AUTO_KEY = "flightdeck.vpilot.autostart.v1";
@@ -33,12 +34,18 @@ function renderMessages() {
     h("time", {}, clock(m.time)),
     h("div", {}, h("b", {}, m.from || "Unknown"), h("small", { className: "muted" }, m.to && m.type === "private" ? `to ${m.to}` : LABELS[m.type] || m.type)),
     h("span", {}, m.frequency || "—"),
-    h("div", { className: "vpilot-message-text" }, m.text)))
+    h("div", { className: "vpilot-message-text" }, m.text, clearanceButton(m))))
     : [empty(messages.length ? "No messages match this filter." : "Incoming text radio, private messages, broadcasts and SELCAL alerts appear here.")]));
   $("vpilotMarkAllRead").disabled = !messages.some(m => m.unread);
   $("vpilotClearMessages").disabled = !messages.length;
   const count = unread(), badge = $("vpilotBadge");
   badge.textContent = count > 99 ? "99+" : String(count); badge.hidden = !count;
+}
+let useClearance = () => {};
+/** A message with a taxi route in it can go straight onto the moving map. */
+function clearanceButton(m) {
+  const clearance = ["radio", "private"].includes(m.type) ? clearanceFromMessage(m.text) : null;
+  return clearance && h("div", {}, h("button", { className: "btn small", type: "button", onclick: () => useClearance(clearance) }, `Draw taxi route · ${clearance.tokens.join(" ")}`));
 }
 async function start() {
   $("vpilotStart").disabled = true;
@@ -48,7 +55,8 @@ async function start() {
   renderStatus(); renderMessages();
 }
 
-export function initVpilot() {
+export function initVpilot(onClearance) {
+  useClearance = onClearance;
   $("vpilotMessageFilter").onchange = renderMessages;
   if (!desktop?.vpilotStart) {
     renderStatus(); renderMessages();

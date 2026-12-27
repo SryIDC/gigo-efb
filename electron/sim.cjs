@@ -1,4 +1,5 @@
 // MSFS 2020/2024 SimConnect bridge for the user's own aircraft. Read only.
+const { createFacilityReader } = require("./sim-facilities.cjs");
 const FIELDS = [
   ["PLANE LATITUDE", "degrees", "FLOAT64"],
   ["PLANE LONGITUDE", "degrees", "FLOAT64"],
@@ -15,15 +16,22 @@ const FIELDS = [
   ["NUMBER OF ENGINES", "number", "INT32"],
   // Keep these last: they are optional, so a simulator that rejects one only loses the tail.
   ["PLANE ALT ABOVE GROUND", "feet", "FLOAT64"],
-  ["PLANE TOUCHDOWN NORMAL VELOCITY", "feet per second", "FLOAT64"]
+  ["PLANE TOUCHDOWN NORMAL VELOCITY", "feet per second", "FLOAT64"],
+  ["WING SPAN", "meters", "FLOAT64"]
 ];
 function optionalNumber(read) {
   try { const value = read(); return Number.isFinite(value) ? value : null; } catch { return null; }
 }
 const ID = 1;
+// The moving map's own requests: position several times a second, and other aircraft nearby.
+const LIVE = 2, LIVE_FIELDS = [["PLANE LATITUDE", "degrees", "FLOAT64"], ["PLANE LONGITUDE", "degrees", "FLOAT64"], ["PLANE HEADING DEGREES TRUE", "degrees", "FLOAT64"], ["GROUND VELOCITY", "knots", "FLOAT64"], ["SIM ON GROUND", "bool", "INT32"]];
+const TRAFFIC = 3, TRAFFIC_FIELDS = [...LIVE_FIELDS, ["WING SPAN", "meters", "FLOAT64"], ["ATC ID", null, "STRING32"]];
+const TRAFFIC_RADIUS_M = 12000, TRAFFIC_EVERY_MS = 2000, LIVE_EVERY_FRAMES = 4;
+const readLive = b => ({ latitude: b.readFloat64(), longitude: b.readFloat64(), headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), onGround: !!b.readInt32() });
 
-function createSimBridge(publish, load = () => import("node-simconnect")) {
+function createSimBridge(publish, load = () => import("node-simconnect"), publishLive = () => {}) {
   let handle = null, pending = null, attempt = 0;
+  let api = null, facilities = null, live = false, liveDefined = false, trafficTimer = null, traffic = [], ownId = null;
   let status = { connected: false, state: "disconnected", message: "MSFS not connected", data: null };
   const set = (state, message, data = status.data) => {
     status = { connected: state === "connected", state, message, data };
@@ -35,8 +43,32 @@ function createSimBridge(publish, load = () => import("node-simconnect")) {
     const old = handle;
     handle = null;
     pending = null;
+    facilities = null; liveDefined = false; ownId = null;
+    clearInterval(trafficTimer); trafficTimer = null;
     try { old?.close(); } catch {}
     return set(state, message, null);
+  }
+  /** Starts or stops the moving map's requests on the open connection. */
+  function applyLive() {
+    clearInterval(trafficTimer); trafficTimer = null;
+    if (!handle || (!live && !liveDefined)) return;
+    const h = handle, { SimConnectPeriod: period, SimConnectConstants: constants, SimObjectType: kinds } = api;
+    if (!liveDefined) {
+      LIVE_FIELDS.forEach(([name, units, type]) => h.addToDataDefinition(LIVE, name, units, api.SimConnectDataType[type]));
+      TRAFFIC_FIELDS.forEach(([name, units, type]) => h.addToDataDefinition(TRAFFIC, name, units, api.SimConnectDataType[type]));
+      liveDefined = true;
+    }
+    h.requestDataOnSimObject(LIVE, LIVE, constants.OBJECT_ID_USER, live ? period.VISUAL_FRAME : period.NEVER, 0, 0, LIVE_EVERY_FRAMES);
+    if (!live) return;
+    const ask = () => { traffic = []; h.requestDataOnSimObjectType(TRAFFIC, TRAFFIC, TRAFFIC_RADIUS_M, kinds.AIRCRAFT); };
+    ask(); trafficTimer = setInterval(ask, TRAFFIC_EVERY_MS);
+  }
+  function readTraffic(packet) {
+    if (packet.outOf && packet.objectID !== ownId && packet.objectID !== 0) {
+      const b = packet.data;
+      traffic.push({ id: packet.objectID, ...readLive(b), wingspanM: optionalNumber(() => b.readFloat64()), callsign: b.readString32().trim() });
+    }
+    if (packet.entryNumber >= packet.outOf) publishLive({ type: "traffic", traffic });
   }
   async function open(mine) {
     try {
@@ -44,15 +76,18 @@ function createSimBridge(publish, load = () => import("node-simconnect")) {
       const session = await sc.open("FLIGHTDECK EFB", sc.Protocol.KittyHawk);
       if (mine !== attempt) { try { session.handle.close(); } catch {} return status; }
       const h = session.handle;
-      handle = h;
+      handle = h; api = sc;
       const current = () => mine === attempt;
       // An unhandled "error" event would take down the whole app.
       h.on("error", error => { if (current()) close("error", "SimConnect error: " + error.message); });
       h.on("quit", () => { if (current()) close("disconnected", "MSFS closed the SimConnect session."); });
       h.on("close", () => { if (current()) close("disconnected", "SimConnect connection closed."); });
-      h.on("exception", e => { if (current()) set(status.state, "SimConnect rejected a request (code " + (e?.exception ?? "unknown") + ")."); });
+      h.on("exception", e => { if (current() && !facilities?.exception(e?.sendId)) set(status.state, "SimConnect rejected a request (code " + (e?.exception ?? "unknown") + ")."); });
       h.on("simObjectData", packet => {
-        if (!current() || packet.requestID !== ID) return;
+        if (!current()) return;
+        if (packet.requestID === LIVE) { try { publishLive({ type: "position", position: readLive(packet.data) }); } catch {} return; }
+        if (packet.requestID !== ID) return;
+        ownId = packet.objectID ?? null;
         try {
           const b = packet.data;
           // Read order must match FIELDS.
@@ -63,11 +98,14 @@ function createSimBridge(publish, load = () => import("node-simconnect")) {
           };
           data.altitudeAglFt = optionalNumber(() => b.readFloat64());
           data.touchdownFps = optionalNumber(() => b.readFloat64());
+          data.wingspanM = optionalNumber(() => b.readFloat64());
           set("connected", "Connected to MSFS.", data);
         } catch (error) { set(status.state, "Could not read simulator data: " + error.message); }
       });
+      h.on("simObjectDataByType", packet => { if (current() && packet.requestID === TRAFFIC) try { readTraffic(packet); } catch {} });
       FIELDS.forEach(([name, units, type]) => h.addToDataDefinition(ID, name, units, sc.SimConnectDataType[type]));
       h.requestDataOnSimObject(ID, ID, sc.SimConnectConstants.OBJECT_ID_USER, sc.SimConnectPeriod.SECOND);
+      applyLive();
       return set("connected", "Connected. Waiting for aircraft data…");
     } catch (error) {
       if (mine !== attempt) return status;
@@ -83,6 +121,14 @@ function createSimBridge(publish, load = () => import("node-simconnect")) {
       const task = open(++attempt).finally(() => { if (pending === task) pending = null; });
       pending = task;
       return task;
+    },
+    /** Fast position and nearby aircraft, only while the moving map is open. */
+    setLive(enabled) { if (live !== !!enabled) { live = !!enabled; applyLive(); } },
+    /** Airport layout from the simulator, or null when it does not have the airport. */
+    async airport(icao) {
+      if (!handle) throw new Error("The simulator is not connected.");
+      facilities ??= createFacilityReader(handle, api);
+      return facilities.read(icao);
     },
     disconnect: () => close("disconnected", "Disconnected.")
   };
