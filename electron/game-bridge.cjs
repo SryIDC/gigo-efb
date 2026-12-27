@@ -2,7 +2,8 @@
 // The game side holds a WebSocket open; everything on it is one JSON message: { t: type, … }.
 const http = require("node:http");
 const crypto = require("node:crypto");
-const { WebSocketServer } = require("ws");
+/** Loaded on start, so that the app itself runs without it. */
+const webSocketServer = () => require("ws").WebSocketServer;
 
 const MAX_MESSAGE = 256 * 1024;
 const SILENT_MS = 12000; // the game side sends something at least every 4 seconds
@@ -27,7 +28,7 @@ function cleanLive(d) {
   return out;
 }
 
-function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port = 38742, version = "", actions = {}, publish = () => {} } = {}) {
+function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port = 38742, version = "", actions = {}, publish = () => {}, load = webSocketServer } = {}) {
   let server = null, sockets = null, starting = null, error = "", clients = new Set(), known = null;
   const state = new Map(); // what the game side shows: sent whole when it connects, then as it changes
 
@@ -80,6 +81,9 @@ function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port
     if (server) return Promise.resolve(status());
     if (starting) return starting;
     error = "";
+    let WebSocketServer;
+    try { WebSocketServer = load(); }
+    catch { error = "The link to the in-game tablet is off: a package is missing. Close the app and run npm install. Everything else works."; return Promise.resolve(status()); }
     starting = new Promise(resolve => {
       const next = http.createServer((req, res) => { res.writeHead(404); res.end(); });
       const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_MESSAGE });

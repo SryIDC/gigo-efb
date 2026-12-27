@@ -2,12 +2,13 @@
 // simulator's Community folder. No SDK is needed: the framework it uses is already in the game.
 const fs = require("node:fs");
 const path = require("node:path");
-const esbuild = require("esbuild");
+const required = process.argv.includes("--required");
 const { layoutFor, walk, APP_DIR } = require("../electron/game-install.cjs");
 
 const root = path.join(__dirname, ".."), from = path.join(root, "ingame"), out = path.join(from, "package"), app = path.join(out, APP_DIR);
 const { version } = JSON.parse(fs.readFileSync(path.join(root, "package.json"), "utf8"));
 async function build() {
+  const esbuild = require("esbuild");
   fs.rmSync(out, { recursive: true, force: true });
   fs.mkdirSync(path.join(app, "assets"), { recursive: true });
   // The helpers that esbuild writes first need this one, before the other additions in polyfill.js run.
@@ -23,4 +24,7 @@ async function build() {
   fs.writeFileSync(path.join(out, "layout.json"), layoutFor(files));
   console.log(`In-game version ${version}: ${files.length} files, ${Math.round(files.reduce((n, f) => n + f.size, 0) / 1024)} KB`);
 }
-build().catch(error => { console.error(error.message); process.exit(1); });
+build().catch(error => {
+  if (required) { console.error(error.message); process.exit(1); }
+  console.warn(`The in-game version was not built: ${error.message.split("\n")[0]}\nRun npm install to add it. The rest of the app works without it.`);
+});

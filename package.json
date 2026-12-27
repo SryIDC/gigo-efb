@@ -9,7 +9,7 @@
     "plugin": "node scripts/build-vpilot-plugin.cjs",
     "ingame": "node scripts/build-ingame.cjs",
     "check": "node scripts/check-project.cjs && node --test",
-    "dist": "npm run check && npm run plugin -- --required && npm run ingame && electron-builder --win nsis portable --publish never",
+    "dist": "npm run check && npm run plugin -- --required && npm run ingame -- --required && electron-builder --win nsis portable --publish never",
     "test": "node --test"
   },
   "devDependencies": {

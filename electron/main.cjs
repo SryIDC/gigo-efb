@@ -433,7 +433,8 @@ else {
     createWindow(Boolean(pendingOAuthUrl));
     setupAutoUpdates();
     scheduleSimConnectRetry(2500);
-    gameBridge.start();
+    // Optional: the app is complete without the tablet in the game.
+    gameBridge.start().then(s => { if (s.error) console.warn("In-game tablet link:", s.error); }, e => console.warn("In-game tablet link:", e.message));
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 }

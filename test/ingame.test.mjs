@@ -10,13 +10,15 @@ import { nextFix } from "../js/instruments.js";
 import { place } from "./sim-layout.mjs";
 const require = createRequire(import.meta.url);
 const { createGameBridge, cleanLive } = require("../electron/game-bridge.cjs"), { createGameInstaller, PACKAGE, APP_DIR } = require("../electron/game-install.cjs");
-const WebSocket = require("ws");
+let WebSocket = null;
+try { WebSocket = require("ws"); } catch (error) { if (process.env.CI) throw error; }
+const needsWs = { skip: WebSocket ? false : "run npm install to test the in-game link" };
 
 const runway = { name: "07/25", ends: ["07", "25"], centre: place(0, 0), heading: 90, length: 3000, width: 45, thresholds: [0, 200] };
 const opened = (url, headers) => new Promise(done => { const s = new WebSocket(url, { headers }); s.on("open", () => done(s)); s.on("error", () => done(null)); });
 const next = (socket, type) => new Promise(done => { const on = data => { const m = JSON.parse(data); if (m.t === type) { socket.off("message", on); done(m); } }; socket.on("message", on); });
 
-test("the game bridge refuses web pages and wrong keys, and accepts the game", async () => {
+test("the game bridge refuses web pages and wrong keys, and accepts the game", needsWs, async () => {
   const bridge = createGameBridge({ port: 0 }), { port } = await bridge.start(), url = `ws://127.0.0.1:${port}/game`;
   assert.equal(await opened(`${url}?token=${bridge.token}`, { Origin: "https://evil.example" }), null);
   assert.equal(await opened(`${url}?token=wrong`, { Origin: "coui://html_ui" }), null);
@@ -24,7 +26,7 @@ test("the game bridge refuses web pages and wrong keys, and accepts the game", a
   for (const s of [await opened(`${url}?token=${bridge.token}`), await opened(url, { Origin: "coui://html_ui" })]) { assert.ok(s); s.terminate(); }
   bridge.stop();
 });
-test("the game bridge shares state, answers requests and passes clean aircraft data", async () => {
+test("the game bridge shares state, answers requests and passes clean aircraft data", needsWs, async () => {
   const events = [], bridge = createGameBridge({ port: 0, version: "1.0", publish: e => events.push(e), actions: { double: async ({ n }) => n * 2, fail: async () => { throw new Error("No."); } } });
   const { port } = await bridge.start(); bridge.set("flight", { callsign: "AIC672" });
   const s = await opened(`ws://127.0.0.1:${port}/game?token=${bridge.token}`), send = m => s.send(typeof m === "string" ? m : JSON.stringify(m));
@@ -38,6 +40,13 @@ test("the game bridge shares state, answers requests and passes clean aircraft d
   s.close(); await new Promise(done => setTimeout(done, 80));
   assert.equal(events.at(-1).status.connected, false); assert.ok(events.some(e => e.type === "live" && e.data === null), "the aircraft is gone with the link");
   assert.equal(cleanLive({ latitude: 200, longitude: 1 }), null); bridge.stop();
+});
+test("without the in-game link the rest of the app carries on", async () => {
+  const bridge = createGameBridge({ port: 0, load: () => { throw new Error("Cannot find module 'ws'"); } }), status = await bridge.start();
+  assert.equal(status.running, false); assert.equal(status.connected, false); assert.match(status.error, /npm install/);
+  bridge.set("flight", { callsign: "AIC672" }); bridge.stop();
+  const none = createGameInstaller({ source: path.join(os.tmpdir(), "no-such-folder"), link: () => ({ port: 1, token: "" }), env: {} });
+  assert.equal(none.status().available, false); assert.match(none.install().error, /without the in-game version/);
 });
 test("the in-game version installs into the folder that the simulator itself names", () => {
   const base = fs.mkdtempSync(path.join(os.tmpdir(), "msfs-")), source = path.join(base, "source"), steam = path.join(base, "Roaming", "Microsoft Flight Simulator 2024"), community = path.join(base, "Drive D", "MSFS", "Community");

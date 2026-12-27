@@ -46,6 +46,8 @@ Start MSFS, open **Sim Link** and choose **Connect to MSFS**. The connection is 
 | --- | --- |
 | Flight instruments, route map with terrain and weather radar, traffic, fuel and load, landings, the game's own weather | Taxi layouts and guidance, SimBrief flight, vPilot messages, real-world weather, events, checklists shared both ways |
 
+The in-game tablet is optional: the desktop app and the website are complete without it.
+
 The two talk over a local link (`ws://127.0.0.1:38742`) that only this PC can reach. The installer gives the in-game app a private key for it, and web pages are refused. The game sends the aircraft's position and attitude 10 times a second, so the desktop app also works when SimConnect is not connected. **Remove from MSFS** deletes only this package.
 
 ## VATSIM sign-in setup

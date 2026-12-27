@@ -16,10 +16,10 @@ function render() {
   text.textContent = status.error || (status.connected ? "The tablet in the game is linked. Flight, clearance, checklists and messages are the same on both."
     : !available ? "This copy was built without the in-game version. Run npm run ingame, or use the installed Windows version."
     : status.ok || (installed && current) ? `Installed in ${targets.map(t => t.folder).join(" and ")}. Restart MSFS, open the tablet in the cockpit and choose Flight EFB.`
-    : installed ? "A newer version comes with this app. Close MSFS, then update." : "Puts Flight EFB on the tablet inside the cockpit, next to the game's own apps.");
+    : installed ? "A newer version comes with this app. Close MSFS, then update." : "Optional. Puts Flight EFB on the tablet inside the cockpit too. This app works the same without it.");
   for (const f of handlers.changed || []) f();
 }
-export async function showGameLink() { if (desktop?.gameStatus) { status = { ...await desktop.gameStatus(), error: status?.error, ok: status?.ok }; render(); } }
+export async function showGameLink() { if (desktop?.gameStatus) { const now = await desktop.gameStatus().catch(() => null); if (!now) return; status = { ...now, error: now.error || status?.error, ok: status?.ok }; render(); } }
 export function onGameChange(f) { (handlers.changed ??= []).push(f); }
 
 export function initGameLink(actions) {
