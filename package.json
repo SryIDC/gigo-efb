@@ -5,15 +5,18 @@
   "description": "Lightweight local-first MSFS 2024 companion EFB",
   "main": "electron/main.cjs",
   "scripts": {
-    "start": "npm run check && npm run plugin && electron .",
+    "start": "npm run check && npm run plugin && npm run ingame && electron .",
     "plugin": "node scripts/build-vpilot-plugin.cjs",
+    "ingame": "node scripts/build-ingame.cjs",
     "check": "node scripts/check-project.cjs && node --test",
-    "dist": "npm run check && npm run plugin -- --required && electron-builder --win nsis portable --publish never",
+    "dist": "npm run check && npm run plugin -- --required && npm run ingame && electron-builder --win nsis portable --publish never",
     "test": "node --test"
   },
   "devDependencies": {
+    "@fontsource/inter": "^6.0.1",
     "electron": "^45.8.2",
-    "electron-builder": "^26.0.12"
+    "electron-builder": "^26.0.12",
+    "esbuild": "^0.28.2"
   },
   "build": {
     "appId": "com.flightdeck.efb",
@@ -35,6 +38,7 @@
       "lib/**/*",
       "vendor/**/*",
       "electron/**/*",
+      "ingame/package/**/*",
       "package.json",
       "radar.html"
     ],
@@ -60,7 +64,8 @@
   },
   "dependencies": {
     "electron-updater": "^6.6.2",
-    "node-simconnect": "^4.2.1"
+    "node-simconnect": "^4.2.1",
+    "ws": "^8.23.4"
   },
   "type": "module"
 }

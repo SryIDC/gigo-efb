@@ -101,6 +101,8 @@ async function install() {
   }
   renderStatus();
 }
+/** Read in the game: the same as reading them here. */
+export async function markMessagesRead() { if (desktop?.vpilotMarkRead) { messages = await desktop.vpilotMarkRead(); renderMessages(); } }
 /** Called when the page is opened: vPilot or the plugin may have changed since. */
 export async function showVpilot() {
   if (!desktop?.vpilotPlugin) return;

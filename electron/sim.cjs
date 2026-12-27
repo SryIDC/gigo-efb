@@ -17,17 +17,31 @@ const FIELDS = [
   // Keep these last: they are optional, so a simulator that rejects one only loses the tail.
   ["PLANE ALT ABOVE GROUND", "feet", "FLOAT64"],
   ["PLANE TOUCHDOWN NORMAL VELOCITY", "feet per second", "FLOAT64"],
-  ["WING SPAN", "meters", "FLOAT64"]
+  ["WING SPAN", "meters", "FLOAT64"],
+  ["AMBIENT WIND DIRECTION", "degrees", "FLOAT64"], ["AMBIENT WIND VELOCITY", "knots", "FLOAT64"], ["AMBIENT TEMPERATURE", "celsius", "FLOAT64"], ["KOHLSMAN SETTING MB:1", "millibars", "FLOAT64"],
+  ["FUEL TOTAL QUANTITY WEIGHT", "kilograms", "FLOAT64"], ["TOTAL WEIGHT", "kilograms", "FLOAT64"], ["EMPTY WEIGHT", "kilograms", "FLOAT64"], ["MAX GROSS WEIGHT", "kilograms", "FLOAT64"], ["CG PERCENT", "percent", "FLOAT64"],
+  ["COM ACTIVE FREQUENCY:1", "MHz", "FLOAT64"], ["COM STANDBY FREQUENCY:1", "MHz", "FLOAT64"], ["GEAR HANDLE POSITION", "bool", "FLOAT64"], ["FLAPS HANDLE INDEX", "number", "FLOAT64"]
 ];
+/** Names for the optional tail of FIELDS, in the same order. */
+const OPTIONAL = ["altitudeAglFt", "touchdownFps", "wingspanM", "windDir", "windKt", "oatC", "qnhHpa", "fuelKg", "weightKg", "emptyKg", "maxTakeoffKg", "cgPercent", "com1", "com1Standby", "gear", "flaps"];
 function optionalNumber(read) {
   try { const value = read(); return Number.isFinite(value) ? value : null; } catch { return null; }
 }
 const ID = 1;
 // The moving map's own requests: position several times a second, and other aircraft nearby.
 const LIVE = 2, LIVE_FIELDS = [["PLANE LATITUDE", "degrees", "FLOAT64"], ["PLANE LONGITUDE", "degrees", "FLOAT64"], ["PLANE HEADING DEGREES TRUE", "degrees", "FLOAT64"], ["GROUND VELOCITY", "knots", "FLOAT64"], ["SIM ON GROUND", "bool", "INT32"]];
+// The instruments need these as well, at the same rate.
+const ATTITUDE_FIELDS = [["PLANE PITCH DEGREES", "degrees", "FLOAT64"], ["PLANE BANK DEGREES", "degrees", "FLOAT64"], ["INDICATED ALTITUDE", "feet", "FLOAT64"], ["AIRSPEED INDICATED", "knots", "FLOAT64"], ["VERTICAL SPEED", "feet per minute", "FLOAT64"], ["PLANE HEADING DEGREES MAGNETIC", "degrees", "FLOAT64"], ["G FORCE", "GForce", "FLOAT64"]];
+// In the same order. The simulator counts nose down and left wing down as positive.
+const ATTITUDE = [["pitch", -1], ["bank", -1], ["indicatedAltitudeFt", 1], ["indicatedAirspeedKt", 1], ["verticalSpeedFpm", 1], ["headingMag", 1], ["gForce", 1]];
 const TRAFFIC = 3, TRAFFIC_FIELDS = [...LIVE_FIELDS, ["WING SPAN", "meters", "FLOAT64"], ["ATC ID", null, "STRING32"]];
 const TRAFFIC_RADIUS_M = 12000, TRAFFIC_EVERY_MS = 2000, LIVE_EVERY_FRAMES = 4;
 const readLive = b => ({ latitude: b.readFloat64(), longitude: b.readFloat64(), headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), onGround: !!b.readInt32() });
+function readPosition(b) {
+  const p = readLive(b);
+  for (const [name, sign] of ATTITUDE) { const v = optionalNumber(() => b.readFloat64()); if (v !== null) p[name] = v * sign; }
+  return p;
+}
 
 function createSimBridge(publish, load = () => import("node-simconnect"), publishLive = () => {}) {
   let handle = null, pending = null, attempt = 0;
@@ -54,7 +68,7 @@ function createSimBridge(publish, load = () => import("node-simconnect"), publis
     if (!handle || (!live && !liveDefined)) return;
     const h = handle, { SimConnectPeriod: period, SimConnectConstants: constants, SimObjectType: kinds } = api;
     if (!liveDefined) {
-      LIVE_FIELDS.forEach(([name, units, type]) => h.addToDataDefinition(LIVE, name, units, api.SimConnectDataType[type]));
+      [...LIVE_FIELDS, ...ATTITUDE_FIELDS].forEach(([name, units, type]) => h.addToDataDefinition(LIVE, name, units, api.SimConnectDataType[type]));
       TRAFFIC_FIELDS.forEach(([name, units, type]) => h.addToDataDefinition(TRAFFIC, name, units, api.SimConnectDataType[type]));
       liveDefined = true;
     }
@@ -85,7 +99,7 @@ function createSimBridge(publish, load = () => import("node-simconnect"), publis
       h.on("exception", e => { if (current() && !facilities?.exception(e?.sendId)) set(status.state, "SimConnect rejected a request (code " + (e?.exception ?? "unknown") + ")."); });
       h.on("simObjectData", packet => {
         if (!current()) return;
-        if (packet.requestID === LIVE) { try { publishLive({ type: "position", position: readLive(packet.data) }); } catch {} return; }
+        if (packet.requestID === LIVE) { try { publishLive({ type: "position", position: readPosition(packet.data) }); } catch {} return; }
         if (packet.requestID !== ID) return;
         ownId = packet.objectID ?? null;
         try {
@@ -96,9 +110,7 @@ function createSimBridge(publish, load = () => import("node-simconnect"), publis
             headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), indicatedAirspeedKt: b.readFloat64(),
             verticalSpeedFpm: b.readFloat64(), onGround: !!b.readInt32(), callsign: b.readString32().trim(), aircraftTitle: b.readString256().trim(), engineCount: b.readInt32()
           };
-          data.altitudeAglFt = optionalNumber(() => b.readFloat64());
-          data.touchdownFps = optionalNumber(() => b.readFloat64());
-          data.wingspanM = optionalNumber(() => b.readFloat64());
+          for (const name of OPTIONAL) data[name] = optionalNumber(() => b.readFloat64());
           set("connected", "Connected to MSFS.", data);
         } catch (error) { set(status.state, "Could not read simulator data: " + error.message); }
       });

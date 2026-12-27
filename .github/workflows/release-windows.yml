@@ -41,6 +41,8 @@ jobs:
         run: npm run check
       - name: Build vPilot plugin
         run: node scripts/build-vpilot-plugin.cjs --required
+      - name: Build in-game version
+        run: node scripts/build-ingame.cjs
       - name: Set unique release version
         shell: pwsh
         run: |

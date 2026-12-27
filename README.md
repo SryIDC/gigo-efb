@@ -1,17 +1,21 @@
 # Flight EFB
 
-A personal, modern Electronic Flight Bag-style workspace for Microsoft Flight Simulator 2024. It looks and works like a cockpit tablet: a home screen with apps, a home button, a status bar, notifications and a control centre. All artwork is original.
+A personal, modern Electronic Flight Bag-style workspace for Microsoft Flight Simulator 2024. It looks and works like a cockpit tablet: a home screen with apps, a home button, a status bar, notifications and a control centre. All artwork is original. A second version runs on the tablet inside the MSFS 2024 cockpit and shares its data with the desktop app.
 
 ## Run
 - **Windows desktop app:** `npm install && npm start`
 - **Web (Cloudflare Worker):** `npx wrangler dev`
 - **Tests:** `npm test`
 - **vPilot plugin on its own:** `npm run plugin` (`npm start` and `npm run dist` build it too)
+- **In-game version on its own:** `npm run ingame` writes the Community folder package to `ingame/package/` (`npm start` and `npm run dist` build it too)
 
 Opening `index.html` straight from disk no longer works: browsers block JavaScript modules on `file://`.
 
 ## Using the tablet
 - **Home button:** once for the home screen, twice for recent apps. In small windows, or with the frame off, it is the bar at the bottom.
+- **Gestures:** swipe up from the bottom edge for the home screen, or swipe up and hold for recent apps. Swipe down from the top edge for notifications or the control centre.
+- **Two apps at once:** the three dots at the top of an app open a second app beside it. Drag the divider to resize, or to the edge to close one.
+- **Search:** the button above the dock finds apps, and weather or the airport map for any airport.
 - **Status bar:** simulator link, notifications, control centre (internet, simulator, vPilot, voices, brightness, volume, night filter, full screen, lock) and Settings.
 - **Settings → Appearance:** accent colour, wallpaper (follows the time of day), tablet frame, which clock comes first.
 
@@ -34,6 +38,16 @@ Opening `index.html` straight from disk no longer works: browsers block JavaScri
 ## Simulator link (desktop)
 Start MSFS, open **Sim Link** and choose **Connect to MSFS**. The connection is read only and local. Simlink is Navigraph's own app; moving-map position in Navigraph Charts needs an eligible subscription.
 
+## In-game tablet (MSFS 2024)
+1. In the desktop app, open **Sim Link** and choose **Install in MSFS 2024**. It finds the Community folder from the simulator's own settings, or asks for it.
+2. Restart MSFS, open the tablet in the cockpit and choose **Flight EFB**.
+
+| Works in the game alone | Needs the desktop app running |
+| --- | --- |
+| Flight instruments, route map with terrain and weather radar, traffic, fuel and load, landings, the game's own weather | Taxi layouts and guidance, SimBrief flight, vPilot messages, real-world weather, events, checklists shared both ways |
+
+The two talk over a local link (`ws://127.0.0.1:38742`) that only this PC can reach. The installer gives the in-game app a private key for it, and web pages are refused. The game sends the aircraft's position and attitude 10 times a second, so the desktop app also works when SimConnect is not connected. **Remove from MSFS** deletes only this package.
+
 ## VATSIM sign-in setup
 Traffic on the radar is public and needs no sign-in. To enable **Connect VATSIM ID**:
 1. Register an OAuth client with [VATSIM Connect](https://vatsim.dev/services/connect/).
@@ -52,6 +66,9 @@ Data: VATSIM data feed, OpenFreeMap / OpenStreetMap, [mwgg/Airports](https://git
 - `js/flight-monitor.js`: takeoff, landing and go-around detection
 - `js/vpilot.js`, `electron/vpilot-bridge.cjs`: vPilot messages, and the local link behind them. `electron/vpilot-install.cjs`, `electron/vpilot-plugin/`: the plugin and its installer
 - `js/atc-zones.js`, `js/atc-callouts.js`: which controller you are with, and the callouts
+- `js/live.js`: one fast aircraft feed for every page. `js/instruments.js`, `js/cockpit.js`: flight and navigation displays, fuel and load. `js/touchdown.js`: where and how the wheels met the runway
+- `js/search.js`: home screen search. `js/game-link.js`: what the desktop app shares with the in-game version
+- `ingame/src/`: the in-game version, written for the game's older browser and built by `scripts/build-ingame.cjs`. `electron/game-bridge.cjs`, `electron/game-install.cjs`: the link to it and its installer
 - `js/ui.js`: helpers shared by the pages. The map library and airport list load from here when first needed
 - `lib/upstream.mjs`: SimBrief, weather, events and VATSIM requests, used by `worker.js`, `functions/` and Electron
 

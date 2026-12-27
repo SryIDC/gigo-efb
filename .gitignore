@@ -17,3 +17,4 @@ electron/vpilot-plugin/bin/
 .DS_Store
 Thumbs.db
 .vscode/
+ingame/package/

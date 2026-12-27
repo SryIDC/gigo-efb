@@ -1,14 +1,17 @@
 import { $, h, nf, heading, stat, empty, toast, notify, read, readText, write, loadMapLibrary, say } from "./ui.js";
 import { buildTablet, startTablet, present, tickTablet, showSim, showFlight, showWeather } from "./tablet.js";
 import { initAirportSearch } from "./airport-search.js";
-import { decodeMetar } from "./metar.js";
+import { decodeMetar, runwayWind } from "./metar.js";
 import { parseOfp } from "./ofp.js";
 import { profiles, profileFor } from "./checklists.js";
 import { startRadar, stopRadar, setOwnAircraft, setPlannedRoute, unwrap } from "./radar.js";
 import { createFlightMonitor } from "./flight-monitor.js";
 import { initTaxi, showTaxi, setTaxiAircraft, loadClearance } from "./taxi.js";
 import { initAtcCallouts, setAtcPosition } from "./atc-callouts.js";
-import { initVpilot, showVpilot } from "./vpilot.js";
+import { initVpilot, showVpilot, markMessagesRead } from "./vpilot.js";
+import { initCockpit, showCockpit, setCockpitRoute, setCockpitAircraft, renderLoad } from "./cockpit.js";
+import { initGameLink, showGameLink, share } from "./game-link.js";
+import { initSearch } from "./search.js";
 
 // The tablet moves the pages into its app windows, so it comes before anything that uses them.
 buildTablet();
@@ -46,21 +49,26 @@ const card = (title, ...body) => h("article", { className: "card" }, title && h(
 
 // ---------- navigation ----------
 const pageIds = [...document.querySelectorAll("#windows section.page[id^=page-]")].map(s => s.id.slice(5));
-/** Opens an app by its page name. Anything else is the home screen. */
-function show(name) {
-  const page = pageIds.includes(name) ? name : null;
-  for (const id of pageIds) $(`page-${id}`).hidden = id !== page;
+/** Runs when an app comes on screen or leaves it. In split view two are on screen. */
+const APP_HOOKS = {
+  account: on => { if (on) $("accountFrame").src = "account-settings.html"; },
+  weather: on => { if (on) loadFlightWeather(); }, overview: on => { if (on) loadFlightWeather(); },
+  events: on => { if (on && !networkEvents.length) loadEvents(); },
+  radar: on => { if (on) { startRadar(api); loadVatsimAccount(); } else stopRadar(); },
+  intelligence: on => { if (on) renderIntelligence(); showCockpit(on); },
+  aircraft: on => { if (on) renderLoad(); }, monitor: on => { if (on) renderMonitor(); },
+  taxi: on => showTaxi(on), sim: on => { if (on) { refreshSimlink(); showGameLink(); } }, vpilot: on => { if (on) showVpilot(); }
+};
+let onScreen = [];
+/** Opens an app by its page name, on its own or beside another. Anything else is the home screen. */
+function show(name, beside = null) {
+  const page = pageIds.includes(name) ? name : null, side = page && beside !== page && pageIds.includes(beside) ? beside : null, next = [page, side].filter(Boolean), before = onScreen;
+  onScreen = next;
+  for (const id of pageIds) $(`page-${id}`).hidden = !next.includes(id);
   if (location.hash !== `#${page || "home"}`) history.replaceState(null, "", `#${page || "home"}`);
-  present(page);
-  if (page === "account") $("accountFrame").src = "account-settings.html";
-  if (page === "weather" || page === "overview") loadFlightWeather();
-  if (page === "events" && !networkEvents.length) loadEvents();
-  if (page === "radar") { startRadar(api); loadVatsimAccount(); } else stopRadar();
-  if (page === "intelligence") renderIntelligence();
-  if (page === "monitor") renderMonitor();
-  showTaxi(page === "taxi");
-  if (page === "sim") refreshSimlink();
-  if (page === "vpilot") showVpilot();
+  present(page, side);
+  for (const id of before) if (!next.includes(id)) APP_HOOKS[id]?.(false);
+  for (const id of next) APP_HOOKS[id]?.(true);
 }
 document.querySelectorAll("[data-go]").forEach(b => (b.onclick = () => show(b.dataset.go)));
 window.addEventListener("hashchange", () => show(location.hash.slice(1)));
@@ -84,7 +92,7 @@ function setFlight(next) {
 
 function renderFlight() {
   disposeRouteMaps();
-  showFlight(ofp);
+  showFlight(ofp); share("flight", ofp); setCockpitRoute(plannedPoints(), ofp);
   if (!ofp) {
     const hero = [
       h("div", { className: "row between" }, h("h2", {}, "Current flight"), h("span", { className: "chip" }, "Awaiting SimBrief OFP")),
@@ -403,6 +411,7 @@ function weatherCard(label, icao, entry, span) {
   const node = card(null);
   node.classList.add(span);
   const data = entry?.data, metar = data?.metar ? decodeMetar(data.metar) : null;
+  const runway = data?.metar && (icao === ofp?.origin.icao ? ofp.origin.runway : icao === ofp?.destination.icao ? ofp.destination.runway : ""), wind = runway && runwayWind(data.metar, runway);
   node.append(h("div", { className: "row between" }, h("h2", {}, `${label} · ${icao}`), metar?.category && h("span", { className: `chip ${metar.category}` }, metar.category)));
   if (!entry || (entry.loading && !data)) node.append(h("p", { className: "muted" }, "Loading report…"));
   else if (entry.error && !data) node.append(h("p", { className: "error" }, entry.error));
@@ -414,7 +423,7 @@ function weatherCard(label, icao, entry, span) {
       node.append(
         h("div", { className: "raw" }, data.metar),
         h("div", { className: "stats" },
-          stat("Wind", metar.wind), stat("Visibility", metar.visibility), stat("Cloud", metar.clouds.join(", ")),
+          stat("Wind", metar.wind), wind && stat(`Runway ${runway}, about`, wind.text), stat("Visibility", metar.visibility), stat("Cloud", metar.clouds.join(", ")),
           stat("Temp / dew point", metar.temp === null ? "" : `${metar.temp}° / ${metar.dew ?? "—"}°C`),
           stat("QNH", metar.qnh), stat("Weather", metar.weather.join(" "))),
         h("p", { className: `muted${age > 90 ? " error" : ""}` }, age === null ? `Source: ${data.source}` : `Observed ${age} min ago · ${data.source}`));
@@ -538,6 +547,8 @@ function renderChecks() {
     }));
   }
   $("checkCount").textContent = `${done} / ${total}`;
+  const phases = profile === "custom" ? [{ name: "My own items", items: db.custom.map((text, i) => ({ key: `custom${i}`, text, response: "" })) }] : profiles[profile].phases.map(phase => ({ name: phase.name, items: phase.items.map(([text, response]) => ({ key: `${profile}:${phase.name}:${text}`, text, response })) }));
+  share("checks", { label: profile === "custom" ? "My own items" : profiles[profile].label, phases, done: Object.fromEntries(phases.flatMap(phase => phase.items).filter(i => db.checks[i.key]).map(i => [i.key, true])) });
   $("checkFor").textContent = flight.aircraft ? `Flight aircraft: ${flight.aircraft}` : "Import a flight to pick the aircraft automatically.";
 }
 function removeCustom(index) {
@@ -748,15 +759,18 @@ function renderMonitor() {
     ...(l.label ? [monitorStat("Quality", `${l.label} · ${l.score}`), monitorStat("Bounces", String(l.bounces)), monitorStat("Rate source", l.measured ? "Simulator touchdown value" : "Last airborne sample")] : []),
     monitorStat("Touchdown IAS",nf(l.ias)+" kt"),monitorStat("Touchdown ground speed",nf(l.gs)+" kt"),
     monitorStat("Touchdown vertical speed",nf(l.vs)+" fpm"),monitorStat("Touchdown altitude",nf(l.altitude)+" ft"),
+    // Measured on the very frame, by the tablet in the game.
+    ...(l.touch ? [l.touch.runway && monitorStat("Runway", l.touch.runway), Number.isFinite(l.touch.pastThresholdM) && monitorStat("Past the threshold", `${nf(l.touch.pastThresholdM)} m`), Number.isFinite(l.touch.offCentreM) && monitorStat("Off the centreline", sideOf(l.touch.offCentreM)), Number.isFinite(l.touch.peakG) && monitorStat("Peak load", `${l.touch.peakG.toFixed(2)} G`), Number.isFinite(l.touch.pitch) && monitorStat("Pitch", `${l.touch.pitch.toFixed(1)}°`), Number.isFinite(l.touch.bank) && monitorStat("Bank", `${Math.abs(l.touch.bank).toFixed(1)}°`), Number.isFinite(l.touch.windKt) && monitorStat("Wind", `${heading(l.touch.windDir)} at ${nf(l.touch.windKt)} kt`)].filter(Boolean) : []),
     monitorStat("Heading",heading(l.heading)),monitorStat("Recorded",new Date(l.time).toLocaleString())
   ]:[empty("Touchdown data will be captured automatically when the aircraft transitions from airborne to ground.")]));
 }
 const flightMonitor = createFlightMonitor({
   onTakeoff(event) { monitorRecords.takeoff = event; write(MONITOR_KEY, monitorRecords); notifyQuality("takeoff", event); renderMonitor(); },
-  onLanding(event) { monitorRecords.landing = event; write(MONITOR_KEY, monitorRecords); notifyQuality("landing", event); renderMonitor(); },
+  onLanding(event) { if (lastTouch && Math.abs(lastTouch.time - event.time) < 60000) Object.assign(event, { touch: lastTouch }); monitorRecords.landing = event; write(MONITOR_KEY, monitorRecords); notifyQuality("landing", event); renderMonitor(); },
   onGoAround(event) { goAround = event; notify({ page: "intelligence", title: "Possible go-around", text: "A climb was detected after a low approach.", tag: "go-around" }); }
 });
-let goAround = null;
+let goAround = null, lastTouch = null;
+const sideOf = v => (Math.abs(v) < .5 ? "On it" : `${Math.abs(v).toFixed(1)} m ${v > 0 ? "right" : "left"}`);
 function monitorSample(d) {
   const wasLive = !!previousTelemetry;
   previousTelemetry = d;
@@ -791,6 +805,7 @@ function renderSim(s) {
   monitorSample(d);
   setTaxiAircraft(d);
   setAtcPosition(d);
+  setCockpitAircraft(d);
   if (!$("page-intelligence").hidden) renderIntelligence();
 }
 async function refreshSimlink() {
@@ -1051,7 +1066,7 @@ function renderIntelligence() {
     goChip.className="chip"+(recent?" warn":d?" ok":" warn");
     goText.textContent=recent?`Lowest point ${nf(goAround.altitudeFt)} ft at ${zulu(new Date(goAround.time))}, then a sustained climb. Detection is heuristic, so confirm it yourself.`:"Watching for a sustained descent below 3,000 ft above ground followed by a sustained climb without touching down. Unusual manoeuvres can be missed or flagged by mistake.";
   }
-  $("intelStatus").textContent=d?"Live SimConnect values. Flight level is derived from pressure altitude at standard pressure. METAR QNH is shown as context and is not applied to cruise flight levels.":"Connect to MSFS in Simulator link to populate this dashboard with live values.";
+  $("intelStatus").textContent=d?"Live SimConnect values. Flight level is derived from pressure altitude at standard pressure. METAR QNH is shown as context and is not applied to cruise flight levels.":"Connect to MSFS in Sim Link to populate this dashboard with live values.";
   const hints={"Parked":["Before taxi: verify route, ATIS/weather, checklist and clearance."],"Taxi":["Taxi: keep eyes on the simulator cockpit and airport chart; this page does not provide taxi clearances."],"Takeoff / landing roll":["Roll: monitor speed and runway awareness. No takeoff/landing guidance is issued."],"Climb":["Climb: monitor altitude, speed and vertical trend."],"Cruise":["Cruise: compare actual position and altitude with your SimBrief plan."],"Descent":["Descent: review destination weather, approach charts and arrival plan."],"Approach / descent":["Approach: use your aircraft's procedures and official simulator charts."]};
   actions.replaceChildren(...(d?(hints[efbPhase(d)]||["Flight phase is inferred from telemetry; use aircraft procedures and charts."]).map(t=>h("div",{className:"item"},t)):[h("div",{className:"empty"},"No live simulator actions until telemetry is available.")]));
   plan.replaceChildren(...(p?[stat("Route",p.origin.icao+" → "+p.destination.icao),stat("Alternate",p.alternate.icao||"—"),stat("Block time",p.blockSec?nf(p.blockSec/60)+" min":"—"),stat("Planned cruise",p.cruiseFt?nf(p.cruiseFt)+" ft":"—"),stat("Route distance",p.distanceNm?nf(p.distanceNm)+" NM":"—"),stat("Aircraft",p.aircraft||flight.aircraft||"—")]:[h("div",{className:"empty"},"Import a SimBrief OFP to show flight plan context.")]));
@@ -1092,9 +1107,17 @@ $("testDiscord").onclick=async()=>{if(!saveDiscordSettings())return;try{await po
 initAirportSearch();
 initTaxi();
 initAtcCallouts(api);
+initCockpit();
+initGameLink({
+  check({ key, on } = {}) { if (typeof key !== "string" || key.length > 200) return; if (on) db.checks[key] = true; else delete db.checks[key]; save(); renderChecks(); },
+  clearance(c) { const list = v => (Array.isArray(v) ? v : []).filter(t => /^[A-Z0-9/]{1,12}$/.test(t)).slice(0, 30), one = v => (/^[A-Z0-9/]{1,12}$/.test(v || "") ? v : ""); if (c) loadClearance({ tokens: list(c.tokens), cross: list(c.cross), hold: one(c.hold), from: one(c.from), to: one(c.to) }); },
+  import() { if ($("sbId").value.trim()) $("sbForm").requestSubmit(); else notify({ page: "flight", title: "SimBrief ID needed", text: "Enter your Pilot ID in Flight Plan once, then import from the game." }); },
+  markRead: markMessagesRead, touch(t) { lastTouch = t; }
+});
 initVpilot(clearance => { show("taxi"); loadClearance(clearance); });
 // Last, so every page's setup above has run before one is shown.
 fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
+initSearch(show);
 startTablet({ open: show, home: () => show(null), volume: value => { qualityNotify.volume = value; write(QUALITY_NOTIFY_KEY, qualityNotify); } });
 show(location.hash.slice(1));
 if (discordPrefs.enabled) loadEvents();

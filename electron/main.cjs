@@ -4,6 +4,8 @@ const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
 const { createSimBridge } = require("./sim.cjs");
 const { createVpilotBridge, loadToken } = require("./vpilot-bridge.cjs");
+const { createGameBridge } = require("./game-bridge.cjs");
+const { createGameInstaller } = require("./game-install.cjs");
 const { createVpilotInstaller, PLUGIN: VPILOT_PLUGIN } = require("./vpilot-install.cjs");
 const fs = require("node:fs");
 const { fileURLToPath } = require("node:url");
@@ -127,7 +129,7 @@ function broadcastBuildInfo() {
   for (const win of BrowserWindow.getAllWindows()) win.webContents.send("flightdeck:build-info-updated", { version: app.getVersion(), latest: latestBuildVersion });
 }
 ipcMain.handle("flightdeck:build-info", () => ({ version: app.getVersion(), latest: latestBuildVersion }));
-ipcMain.handle("flightdeck:osm-surface", async (_event, query) => {
+async function osmSurface(query) {
   if (typeof query !== "string" || query.length > 12000 || !query.includes("[out:json]")) throw new Error("Invalid airport surface query");
   const response = await fetch("https://overpass-api.de/api/interpreter", {
     method: "POST",
@@ -144,7 +146,8 @@ ipcMain.handle("flightdeck:osm-surface", async (_event, query) => {
     throw new Error("Overpass HTTP " + response.status + (detail ? ": " + detail.replace(/\s+/g, " ") : ""));
   }
   return response.json();
-});
+}
+ipcMain.handle("flightdeck:osm-surface", (_event, query) => osmSurface(query));
 ipcMain.handle("flightdeck:update-check", async () => {
   if (!app.isPackaged) return { message: "Auto-updates are available in the installed packaged app." };
   try { const result = await autoUpdater.checkForUpdates(); return { message: result ? "Update check complete" : "Checking for updates…" }; }
@@ -156,8 +159,16 @@ ipcMain.handle("flightdeck:update-install", () => { if (app.isPackaged) autoUpda
 
 // MSFS SimConnect telemetry for the user's own aircraft.
 const sendToApp = (channel, payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload); };
+// Two sources for the same aircraft: SimConnect, and the tablet inside the game. SimConnect leads when both
+// are there, and the game adds what SimConnect was not asked for. Either one alone is enough.
+let gameData = null, gameSentAt = 0, wantLive = false;
+const GAME_STATUS_MS = 1000;
+function mergedStatus(sim) {
+  if (sim.connected) return { ...sim, source: gameData ? "both" : "simconnect", data: sim.data && gameData ? { ...gameData, ...Object.fromEntries(Object.entries(sim.data).filter(([, v]) => v !== null)) } : sim.data };
+  return gameData ? { connected: true, state: "connected", source: "game", message: "Connected through the tablet in the game.", data: gameData } : sim;
+}
 const simBridge = createSimBridge(status => {
-  sendToApp("flightdeck:simconnect-status", status);
+  sendToApp("flightdeck:simconnect-status", mergedStatus(status));
   // MSFS was closed or restarted: keep looking for it until the user disconnects.
   if (!status.connected && status.state !== "connecting") scheduleSimConnectRetry();
 }, undefined, live => sendToApp("flightdeck:sim-live", live));
@@ -165,7 +176,7 @@ const vpilotBridge = createVpilotBridge({
   token: loadToken(path.join(app.getPath("userData"), "vpilot-token")),
   configFile: path.join(app.getPath("appData"), "FLIGHTDECK", "vpilot-bridge.ini")
 });
-ipcMain.handle("flightdeck:vpilot-start", () => vpilotBridge.start(payload => sendToApp("flightdeck:vpilot-event", payload)));
+ipcMain.handle("flightdeck:vpilot-start", () => vpilotBridge.start(payload => { sendToApp("flightdeck:vpilot-event", payload); shareMessages(); }));
 const vpilotInstaller = createVpilotInstaller({
   source: path.join(__dirname, "vpilot-plugin", "bin", VPILOT_PLUGIN),
   chosen: () => {
@@ -190,12 +201,12 @@ ipcMain.handle("flightdeck:vpilot-install", async () => {
   return vpilotInstaller.install({ moveStray });
 });
 ipcMain.handle("flightdeck:vpilot-send", (_event, message) => vpilotBridge.send(message));
-ipcMain.handle("flightdeck:vpilot-read", () => vpilotBridge.markRead());
-ipcMain.handle("flightdeck:vpilot-clear", () => vpilotBridge.clear());
+ipcMain.handle("flightdeck:vpilot-read", () => { const list = vpilotBridge.markRead(); shareMessages(); return list; });
+ipcMain.handle("flightdeck:vpilot-clear", () => { const list = vpilotBridge.clear(); shareMessages(); return list; });
 ipcMain.handle("flightdeck:vpilot-status", () => vpilotBridge.status());
 ipcMain.handle("flightdeck:vpilot-messages", () => vpilotBridge.list());
 ipcMain.handle("flightdeck:vpilot-stop", () => vpilotBridge.stop());
-ipcMain.handle("flightdeck:simconnect-status", () => simBridge.status());
+ipcMain.handle("flightdeck:simconnect-status", () => mergedStatus(simBridge.status()));
 
 // Auto-connect at EFB launch and retry while MSFS is closed, starting or loading.
 // Disconnecting by hand switches this off until the next manual connect.
@@ -212,8 +223,8 @@ function setSimAutoConnect(enabled) {
   simAutoConnect = enabled;
   clearTimeout(simRetryTimer); simRetryTimer = null;
 }
-ipcMain.handle("flightdeck:simconnect-connect", () => { setSimAutoConnect(true); return simBridge.connect(); });
-ipcMain.handle("flightdeck:simconnect-disconnect", () => { setSimAutoConnect(false); return simBridge.disconnect(); });
+ipcMain.handle("flightdeck:simconnect-connect", () => { setSimAutoConnect(true); return simBridge.connect().then(mergedStatus); });
+ipcMain.handle("flightdeck:simconnect-disconnect", () => { setSimAutoConnect(false); return mergedStatus(simBridge.disconnect()); });
 ipcMain.handle("flightdeck:simconnect-auto", (_event, enabled) => {
   setSimAutoConnect(enabled !== false);
   if (simAutoConnect && !simBridge.status().connected) scheduleSimConnectRetry(1000);
@@ -263,7 +274,7 @@ const sceneryEngine = createSceneryEngine({ userDataPath: app.getPath("userData"
   return layout && { name: layout.name, layout };
 } });
 // Always read again while the simulator is running, because scenery can change. The saved copy is for planning offline.
-ipcMain.handle("flightdeck:sim-airport", async (_event, icao) => {
+async function simAirport(icao) {
   try {
     if (simBridge.status().connected) {
       const result = await sceneryEngine.extract(icao);
@@ -272,8 +283,82 @@ ipcMain.handle("flightdeck:sim-airport", async (_event, icao) => {
     const saved = sceneryEngine.load(icao);
     return saved?.layout ? { source: "saved", savedAt: saved.extractedAt, layout: saved.layout } : { error: "The simulator is not connected." };
   } catch (error) { return { error: error.message }; }
+}
+ipcMain.handle("flightdeck:sim-airport", (_event, icao) => simAirport(icao));
+ipcMain.handle("flightdeck:sim-live", (_event, enabled) => { wantLive = enabled === true; return simBridge.setLive(wantLive); });
+
+// ---------- the tablet inside MSFS 2024 ----------
+let airportList = null;
+const airports = () => (airportList ??= import("../js/data/airports.js").then(m => m.default));
+const icaoOf = v => { const code = String(v || "").trim().toUpperCase(); if (!/^[A-Z0-9]{3,4}$/.test(code)) throw new Error("Enter an airport ICAO code."); return code; };
+const gameBridge = createGameBridge({
+  token: loadToken(path.join(app.getPath("userData"), "game-token")), version: app.getVersion(),
+  actions: {
+    /** Nearest airport with a published position, for opening the map by itself. */
+    async near({ lat, lon, withinKm }) {
+      if (!Number.isFinite(lat) || !Number.isFinite(lon)) throw new Error("No position.");
+      const across = Math.cos(lat * Math.PI / 180) * 111.32, limit = Math.min(60, Math.max(3, Number(withinKm) || 7));
+      let best = null;
+      for (const [icao, a] of Object.entries(await airports())) { const km = Math.hypot((a[0] - lat) * 111.32, (a[1] - lon) * across); if (km < limit && (!best || km < best.km)) best = { icao, name: a[2], km }; }
+      return best;
+    },
+    async place({ icao }) { const a = (await airports())[icaoOf(icao)]; if (!a) throw new Error("Unknown airport."); return { lat: a[0], lon: a[1], name: a[2] }; },
+    /** The layout from the simulator's scenery, and the mapped surface for aprons and real names. */
+    async airport({ icao }) {
+      const code = icaoOf(icao), known = (await airports())[code], sim = await simAirport(code);
+      const centre = sim.layout ? [sim.layout.lat, sim.layout.lon] : known;
+      let elements = null;
+      if (centre) { const { surfaceQuery } = await import("../js/taxi-route.js"); elements = await osmSurface(surfaceQuery([centre[1], centre[0]])).then(r => r.elements, () => null); }
+      if (!sim.layout && !elements) throw new Error(`No map of ${code} right now. Connect the simulator in Sim Link on the PC, or check its internet connection.`);
+      return { icao: code, name: sim.layout?.name || known?.[2] || "", layout: sim.layout || null, source: sim.source || "osm", elements };
+    },
+    async weather({ icao }) { const { weather } = await upstream(), result = await weather({ icao: icaoOf(icao) }); if (result.status !== 200) throw new Error(result.body?.error || "Weather unavailable."); return result.body; },
+    async events() { const { events } = await upstream(), result = await events(); if (result.status !== 200) throw new Error("Events unavailable."); return (result.body.events || []).slice(0, 30); },
+    send: message => vpilotBridge.send(message),
+    /** Changes to the flight, checklists and clearance are made by the desktop app, which then sends the new state back. */
+    async do({ name, args }) {
+      if (!["check", "clearance", "import", "markRead"].includes(name)) throw new Error("Unknown request.");
+      if (!mainWindow || mainWindow.isDestroyed() || !mainWindow.webContents.getURL().includes("index.html")) throw new Error("Open Flight EFB on the PC and sign in first.");
+      sendToApp("flightdeck:game-event", { type: "do", name, args });
+      return true;
+    }
+  },
+  publish(event) {
+    if (event.type === "live") {
+      const had = !!gameData;
+      gameData = event.data;
+      if (!gameData && !had) return;
+      const own = simBridge.status().connected;
+      if (gameData && wantLive && !own) sendToApp("flightdeck:sim-live", { type: "position", position: gameData });
+      // The pages expect one full sample a second.
+      if (!own && (!gameData || Date.now() - gameSentAt >= GAME_STATUS_MS)) { gameSentAt = Date.now(); sendToApp("flightdeck:simconnect-status", mergedStatus(simBridge.status())); }
+    } else if (event.type === "traffic") { if (wantLive && !simBridge.status().connected) sendToApp("flightdeck:sim-live", event); }
+    else sendToApp("flightdeck:game-event", event);
+  }
 });
-ipcMain.handle("flightdeck:sim-live", (_event, enabled) => simBridge.setLive(enabled === true));
+const gameInstaller = createGameInstaller({
+  source: path.join(__dirname, "..", "ingame", "package"),
+  link: () => ({ port: gameBridge.status().port, token: gameBridge.token }),
+  chosen: () => readAppPaths().msfsCommunity || ""
+});
+const gameStatus = extra => ({ ...gameBridge.status(), install: gameInstaller.status(), ...extra });
+ipcMain.handle("flightdeck:game-status", () => gameStatus());
+ipcMain.handle("flightdeck:game-remove", () => { const { error, ok } = gameInstaller.remove(); return gameStatus({ error, ok }); });
+ipcMain.handle("flightdeck:game-install", async () => {
+  let done = gameInstaller.install();
+  if (done.needsFolder) {
+    const picked = await dialog.showOpenDialog(mainWindow, { title: "Find the MSFS 2024 Community folder", properties: ["openDirectory"] });
+    if (picked.canceled) return gameStatus({ error: done.error });
+    if (path.basename(picked.filePaths[0]).toLowerCase() !== "community") return gameStatus({ error: "Choose the folder named Community inside the simulator's Packages folder." });
+    fs.writeFileSync(appPathFile, JSON.stringify({ ...readAppPaths(), msfsCommunity: picked.filePaths[0] }), "utf8");
+    done = gameInstaller.install();
+  }
+  return gameStatus({ error: done.error, ok: done.ok });
+});
+const GAME_KEYS = new Set(["flight", "checks", "clearance", "controller", "prefs", "landing"]);
+ipcMain.on("flightdeck:game-set", (_event, key, value) => { if (GAME_KEYS.has(key)) gameBridge.set(key, value); });
+/** vPilot messages reach the game directly. */
+function shareMessages() { const { running, plugin, network } = vpilotBridge.status(); gameBridge.set("messages", { online: !!(running && plugin && network?.connected), callsign: network?.callsign || "", list: vpilotBridge.list().slice(0, 40) }); }
 ipcMain.handle("flightdeck:scenery-inventory", () => sceneryEngine.inventory());
 ipcMain.handle("flightdeck:scenery-cache-load", (_event, icao) => sceneryEngine.load(icao));
 ipcMain.handle("flightdeck:scenery-cache-import", async () => {
@@ -348,8 +433,9 @@ else {
     createWindow(Boolean(pendingOAuthUrl));
     setupAutoUpdates();
     scheduleSimConnectRetry(2500);
+    gameBridge.start();
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 }
-app.on("will-quit", () => { setSimAutoConnect(false); simBridge.disconnect(); vpilotBridge.stop(); });
+app.on("will-quit", () => { setSimAutoConnect(false); simBridge.disconnect(); vpilotBridge.stop(); gameBridge.stop(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });

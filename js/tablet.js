@@ -5,8 +5,8 @@ import { APPS, DOCK, appFor } from "./apps.js";
 import { drawSky, timeOfDay } from "./wallpaper.js";
 
 const KEY = "flightdeck.tablet.v1", desktop = window.flightdeckBuildInfo;
-const settings = { frame: true, brightness: 1, nightFilter: false, wallpaper: "auto", recents: [], notices: [], ...read(KEY, {}) };
-let actions = {}, current = null, sky = "", lastDay = "";
+const settings = { frame: true, brightness: 1, nightFilter: false, wallpaper: "auto", split: 50, recents: [], notices: [], ...read(KEY, {}) };
+let actions = {}, current = null, side = null, sky = "", lastDay = "";
 const save = () => write(KEY, settings);
 const screen = () => $("screen");
 const calm = () => document.body.classList.contains("reduce-motion") || matchMedia("(prefers-reduced-motion: reduce)").matches;
@@ -34,7 +34,7 @@ const GLYPH = {
 export function buildTablet() {
   const windows = $("windows");
   for (const section of [...windows.querySelectorAll(":scope > section.page")]) {
-    const page = section.id.slice(5), app = appFor(page), bar = h("header", { className: "app-bar" }, h("h1", {}, app.name));
+    const page = section.id.slice(5), app = appFor(page), bar = h("header", { className: "app-bar" }, h("button", { type: "button", className: "multitask", title: "Split view", "aria-label": `Show another app beside ${app.name}`, onclick: event => pickBeside(page, event.currentTarget) }, h("i"), h("i"), h("i")), h("h1", {}, app.name));
     const extra = section.querySelector(":scope > .bar-actions");
     if (extra) bar.append(extra);
     section.setAttribute("aria-label", app.name);
@@ -48,8 +48,7 @@ export function buildTablet() {
     button("statusSim", "Simulator not connected", GLYPH.plane, () => actions.open("sim")),
     button("statusBell", "Notifications", GLYPH.bell, () => togglePanel("notices")),
     button("statusWifi", "Control centre", GLYPH.wifi, () => togglePanel("control")),
-    button("statusSettings", "Settings", GLYPH.gear, () => actions.open("settings")),
-    h("span", { id: "statusBattery", title: "Battery" }, h("b", { id: "batteryText" }), h("i", { className: "battery" }, h("i", { id: "batteryLevel" }))));
+    button("statusSettings", "Settings", GLYPH.gear, () => actions.open("settings")));
   $("statusBell").append(h("span", { className: "dot", id: "bellDot", hidden: true }));
   const tile = app => {
     const b = h("button", { type: "button", className: "app-tile", onclick: () => actions.open(app.page) }, icon(app), h("span", { className: "app-name" }, app.name));
@@ -76,24 +75,30 @@ function move(w, frames, done, options = {}) {
   a.onfinish = () => done?.();
 }
 /** Shows an app, or the home screen for null. The page sections are shown and hidden by the caller. */
-export function present(page, from = "icon") {
-  const before = current;
-  current = page;
+export function present(page, beside = null) {
+  const before = current, sideBefore = side;
+  current = page; side = beside;
+  $("splitPick").hidden = true; $("spotlight").hidden = true;
   closePanel(); wake();
   const wasSwitching = screen().classList.contains("switching");
   leaveSwitcher();
   screen().classList.toggle("in-app", !!page);
+  if (sideBefore && sideBefore !== side) windowOf(sideBefore).classList.remove("open", "side", "peek");
+  if (side) { windowOf(side).classList.remove("peek"); windowOf(side).classList.add("open", "side"); if (side !== sideBefore && !calm()) windowOf(side).animate([{ transform: "translateX(60%)", opacity: .3 }, { transform: "none", opacity: 1 }], { duration: 380, easing: "cubic-bezier(.3,.8,.2,1)" }); }
+  if (page) windowOf(page).classList.remove("side");
+  layoutSplit();
   document.title = page ? `${appFor(page).name} – Flight EFB` : "Flight EFB";
   if (page) {
-    settings.recents = [page, ...settings.recents.filter(p => p !== page && appFor(p))].slice(0, 6); save();
+    settings.recents = [page, side, ...settings.recents.filter(p => p !== page && p !== side && appFor(p))].filter(Boolean).slice(0, 6); save();
     const w = windowOf(page);
     if (page !== before) {
-      if (before) windowOf(before).classList.remove("open", "peek");
+      if (before && before !== side) windowOf(before).classList.remove("open", "peek");
       w.classList.add("open"); w.classList.remove("peek");
       w.querySelector(".app-body").scrollTop = 0;
-      if (from === "icon" && !wasSwitching) move(w, [{ ...iconPose(page), opacity: .2 }, { opacity: 1, offset: .35 }, { ...REST, opacity: 1 }]);
+      if (!wasSwitching && before !== side && sideBefore !== page) move(w, [{ ...iconPose(page), opacity: .2 }, { opacity: 1, offset: .35 }, { ...REST, opacity: 1 }]);
     }
   } else if (before) {
+    if (lastSim) { homeAt = 0; showSim(lastSim); }
     const w = windowOf(before);
     w.classList.remove("open"); w.classList.add("peek");
     move(w, [{ ...REST, opacity: 1 }, { opacity: 1, offset: .6 }, { ...iconPose(before), opacity: 0 }], () => w.classList.remove("peek"), { duration: 360, fill: "none" });
@@ -102,9 +107,47 @@ export function present(page, from = "icon") {
   $("home").inert = !!page;
 }
 
+// ---------- split view ----------
+function layoutSplit() {
+  const box = $("windows"); box.classList.toggle("split", !!side); $("divider").hidden = !side;
+  screen().style.setProperty("--split", `${settings.split}%`);
+}
+/** Lists the other apps, to open one on the right. */
+function pickBeside(page, button) {
+  const box = $("splitPick");
+  if (!box.hidden) { box.hidden = true; return; }
+  const main = page === side ? current : page;
+  box.replaceChildren(h("div", { className: "split-actions" }, ...(side ? [h("button", { type: "button", className: "btn small", onclick: () => actions.open(page) }, `Only ${appFor(page).name}`), h("button", { type: "button", className: "btn small", onclick: () => actions.open(side, current) }, "Swap sides")] : [h("b", {}, "Open beside this app")])),
+    h("div", { className: "split-apps" }, ...APPS.filter(a => a.page !== current && a.page !== side).map(a => h("button", { type: "button", onclick: () => actions.open(main, a.page) }, icon(a), h("span", {}, a.name)))));
+  box.hidden = false;
+  const area = screen().getBoundingClientRect(), at = button.getBoundingClientRect(), half = box.offsetWidth / 2;
+  box.style.left = `${Math.max(half + 8, Math.min(area.width - half - 8, at.left + at.width / 2 - area.left))}px`;
+}
+function initSplit() {
+  const bar = $("divider"); let dragging = false;
+  bar.onpointerdown = event => { dragging = true; bar.setPointerCapture(event.pointerId); $("windows").classList.add("dragging"); };
+  bar.onpointermove = event => { if (!dragging) return; const area = $("windows").getBoundingClientRect(); settings.split = Math.max(12, Math.min(88, (event.clientX - area.left) / area.width * 100)); layoutSplit(); };
+  bar.onpointerup = bar.onpointercancel = () => {
+    if (!dragging) return; dragging = false; $("windows").classList.remove("dragging");
+    // Pushed to an edge closes the app on that side, as on a real tablet.
+    const keep = settings.split < 20 ? side : settings.split > 80 ? current : null;
+    settings.split = [33, 50, 67].reduce((a, b) => (Math.abs(b - settings.split) < Math.abs(a - settings.split) ? b : a)); save();
+    if (keep) { settings.split = 50; save(); actions.open(keep); } else layoutSplit();
+  };
+  bar.onkeydown = event => { const step = { ArrowLeft: -17, ArrowRight: 17 }[event.key]; if (step) { settings.split = Math.max(33, Math.min(67, settings.split + step)); save(); layoutSplit(); } };
+}
+/** Swipes from the edges, for touch screens: up for home, up and hold for recent apps, down for the panels. */
+function initGestures() {
+  const track = (zone, done) => { let from = null; zone.onpointerdown = event => { from = { x: event.clientX, y: event.clientY, at: performance.now() }; zone.setPointerCapture(event.pointerId); }; zone.onpointerup = event => { if (from) done(event.clientX, event.clientY - from.y, performance.now() - from.at); from = null; }; zone.onpointercancel = () => { from = null; }; };
+  track($("edgeBottom"), (_x, dy, ms) => { if (dy < -50) { if (ms > 550) openSwitcher(); else if (!$("lock").hidden) wake(); else actions.home(); } });
+  track($("edgeTop"), (x, dy) => { if (dy > 40) { const area = screen().getBoundingClientRect(); togglePanel(x > area.left + area.width / 2 ? "control" : "notices"); } });
+}
+
 // ---------- app switcher ----------
 function openSwitcher() {
-  closePanel();
+  closePanel(); $("splitPick").hidden = true;
+  // Split view ends here, so every card shows a whole app.
+  if (side) { windowOf(side).classList.remove("open", "side"); side = null; layoutSplit(); }
   const list = settings.recents.filter(p => windowOf(p)), box = $("switcher");
   screen().classList.add("switching"); $("home").inert = true;
   const area = $("windows").getBoundingClientRect(), wide = area.width > 700, cols = Math.min(wide ? 3 : 2, Math.max(1, list.length)), rows = Math.max(1, Math.ceil(list.length / cols));
@@ -157,7 +200,7 @@ function receive({ page = "overview", title, text = "", tag = "", quiet = false 
   settings.unread = (settings.unread || 0) + 1; save(); showNotices();
   // In another window, such as the simulator, a Windows pop-up is the only thing that is seen.
   if (!document.hasFocus() && "Notification" in window && Notification.permission === "granted") { try { new Notification(title, { body: text, tag: tag || undefined }); } catch {} }
-  if (quiet || page === current && $("lock").hidden) return;
+  if (quiet || (page === current || page === side) && $("lock").hidden) return;
   const app = appFor(page), banner = h("button", { type: "button", className: "banner", onclick: () => { banner.remove(); actions.open(page); } }, icon(app), h("span", { className: "banner-text" }, h("b", {}, title), h("span", {}, text)), h("time", {}, "now"));
   const holder = $("banners");
   while (holder.children.length > 2) holder.firstChild.remove();
@@ -193,6 +236,7 @@ export function closePanel() { $("panels").hidden = $("noticePanel").hidden = $(
 const TOGGLES = [
   { id: "Sim", glyph: GLYPH.plane, label: "Simulator", on: () => $("statusSim").classList.contains("on"), note: () => $("simState").textContent, usable: () => !!desktop?.simConnectConnect, press: () => $($("statusSim").classList.contains("on") ? "simDisconnect" : "simConnect").click() },
   { id: "Vpilot", glyph: GLYPH.chat, label: "vPilot link", on: () => /stop/i.test($("vpilotStart").textContent), note: () => $("vpilotBridgeStatus").textContent, usable: () => !!desktop?.vpilotStart, press: () => $("vpilotStart").click() },
+  { id: "Game", glyph: GLYPH.frame, label: "In-game tablet", on: () => $("gameState").textContent === "Connected", note: () => $("gameState").textContent, usable: () => !!desktop?.gameStatus, press: () => actions.open("sim") },
   { id: "Atc", glyph: GLYPH.tower, label: "Controller voice", on: () => $("atcVoice").checked, press: () => $("atcVoice").click() },
   { id: "Taxi", glyph: GLYPH.sound, label: "Taxi voice", on: () => $("taxiVoice").getAttribute("aria-pressed") === "true", press: () => $("taxiVoice").click() }
 ];
@@ -252,18 +296,6 @@ function showNetwork() {
   b.replaceChildren(svg(online ? GLYPH.wifi : GLYPH.wifiOff)); b.classList.toggle("bad", !online);
   b.title = online ? "Online. Open control centre" : "Offline. Open control centre";
   $("controlNet").classList.toggle("on", online); $("controlNetText").textContent = online ? "Connected" : "No connection. Weather, traffic and maps cannot update.";
-}
-async function watchBattery() {
-  let battery = null;
-  try { battery = await navigator.getBattery?.(); } catch { /* not offered here */ }
-  const show = () => {
-    const level = battery?.level ?? 1, charging = battery?.charging ?? true, box = $("statusBattery");
-    $("batteryText").textContent = `${Math.round(level * 100)}%`; $("batteryLevel").style.width = `${Math.max(6, level * 100)}%`;
-    box.classList.toggle("charging", charging); box.classList.toggle("low", !charging && level <= .2);
-    box.title = battery ? `This computer's battery: ${Math.round(level * 100)}%${charging ? ", plugged in" : ""}` : "No battery reported, so this computer is on mains power";
-  };
-  show();
-  for (const event of ["levelchange", "chargingchange"]) battery?.addEventListener(event, show);
 }
 const hm = (date, zone) => date.toLocaleTimeString("en-GB", { hour: "2-digit", minute: "2-digit", timeZone: zone });
 /** Called every second. The clock chosen in Settings comes first, the other one after it. */
@@ -325,8 +357,9 @@ export function showAircraft(d) {
   box.replaceChildren(h("span", { className: "widget-title" }, d.callsign || "Aircraft"),
     h("div", { className: "live" }, one("Altitude", `${nf(d.altitudeFt)} ft`), one("Speed", `${nf(d.groundSpeedKt)} kt`), one("Heading", `${String(Math.round(d.headingTrue) % 360).padStart(3, "0")}°`), one("Vertical", `${nf(d.verticalSpeedFpm)} fpm`)));
 }
-let homeAt = 0;
+let homeAt = 0, lastSim = null;
 export function showSim(status) {
+  lastSim = status;
   const d = status.data, b = $("statusSim");
   b.classList.toggle("on", !!status.connected); b.classList.toggle("busy", status.state === "connecting"); b.classList.toggle("bad", status.state === "error");
   b.title = status.connected ? "Simulator connected" : status.message || "Simulator not connected"; b.setAttribute("aria-label", b.title);
@@ -357,7 +390,9 @@ function buildSettings() {
 export function startTablet(callbacks) {
   actions = callbacks;
   $("homeButton").onclick = $("homeBar").onclick = pressHome;
-  $("switcher").onclick = () => { leaveSwitcher(); if (current) windowOf(current).classList.add("open"); };
+  $("switcher").onclick = () => { leaveSwitcher(); if (current) actions.open(current); };
+  initSplit(); initGestures();
+  screen().addEventListener("pointerdown", event => { if (!$("splitPick").hidden && !event.target.closest(".split-pick, .multitask")) $("splitPick").hidden = true; }, true);
   $("panels").onclick = event => { if (event.target === $("panels")) closePanel(); };
   $("noticeClear").onclick = () => { settings.notices = []; settings.unread = 0; save(); showNotices(); };
   $("lockOpen").onclick = wake;
@@ -370,6 +405,6 @@ export function startTablet(callbacks) {
   document.addEventListener("fullscreenchange", showControl);
   // The account pages are their own documents, shown in the Account app.
   window.addEventListener("message", event => { if (event.source === $("accountFrame").contentWindow && event.data === "efb-signed-out") { sessionStorage.removeItem("flightdeck.auth.gate"); location.href = "auth.html"; } });
-  applyScreen(); showNetwork(); watchBattery(); showNotices();
+  applyScreen(); showNetwork(); showNotices();
   requestAnimationFrame(() => setTimeout(paintSky));
 }

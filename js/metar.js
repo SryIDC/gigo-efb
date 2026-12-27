@@ -1,6 +1,13 @@
 // Decodes the main groups of a raw METAR. Unknown values are null, never guessed.
 const num = s => Number(s.replace("M", "-"));
 
+/** Head or tail and crosswind on a runway, from its number. METAR winds are true and runway numbers magnetic, so this is approximate. */
+export function runwayWind(raw, runway) {
+  const wind = /\b(\d{3})(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)\b/.exec(raw || ""), number = /^(\d{1,2})[LRC]?$/.exec(runway || "");
+  if (!wind || !number) return null;
+  const angle = (wind[1] - number[1] * 10) * Math.PI / 180, speed = Number(wind[3] || wind[2]) * (wind[4] === "MPS" ? 1.94384 : 1), along = Math.round(speed * Math.cos(angle)), cross = Math.round(speed * Math.sin(angle));
+  return { along, cross, text: `${Math.abs(along)} kt ${along < 0 ? "tail" : "head"}, ${Math.abs(cross)} kt cross${cross ? ` from the ${cross > 0 ? "right" : "left"}` : ""}` };
+}
 export function decodeMetar(raw) {
   // Trend and remark sections describe other times, so they are cut off first.
   const body = String(raw || "").toUpperCase().replace(/=$/, "").split(/\s(?:RMK|TEMPO|BECMG|NOSIG)\b/)[0];

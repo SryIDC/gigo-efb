@@ -72,6 +72,12 @@ export function clearanceFromMessage(message) {
 
 // ---------- OpenStreetMap to GeoJSON ----------
 const POLYGONS = new Set(["apron", "runway", "taxiway", "taxilane", "terminal", "parking_position"]);
+/** What to ask OpenStreetMap for around an airport. */
+export function surfaceQuery(centre) {
+  // Airport boundaries are often missing or mis-tagged, so search around the coordinates.
+  const around = `around:6500,${centre[1].toFixed(5)},${centre[0].toFixed(5)}`;
+  return `[out:json][timeout:60];(way(${around})["aeroway"~"^(runway|taxiway|taxilane|apron|holding_position|terminal|parking_position)$"];node(${around})["aeroway"~"^(parking_position|gate|holding_position)$"];relation(${around})["aeroway"~"^(runway|taxiway|taxilane|apron|terminal|parking_position)$"];);out geom;`;
+}
 export function surfaceFeatures(elements) {
   const features = new Map();
   const shape = (geometry, polygon) => {

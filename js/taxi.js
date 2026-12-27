@@ -2,14 +2,17 @@
 // taxi-alerts.js. This file draws them and connects the page.
 import { $, h, nf, heading, toast, notify, read, write, loadMapLibrary, loadAirports, say } from "./ui.js";
 import { ahead, distanceM, rectangle, roundCorners, slice, turnAngle } from "./geo.js";
-import { parseClearance, isRunwayToken, isStandWord, cleanLabel, surfaceFeatures, buildTaxiGraph, planTaxiRoute, taxiProgress, surfaceAt, standAhead } from "./taxi-route.js";
+import { parseClearance, isRunwayToken, isStandWord, cleanLabel, surfaceFeatures, surfaceQuery, buildTaxiGraph, planTaxiRoute, taxiProgress, surfaceAt, standAhead } from "./taxi-route.js";
 import { buildSimAirport, matchNames, useNames, runwayDisagreement } from "./sim-airport.js";
 import { createTaxiAlerts } from "./taxi-alerts.js";
+import { needLive, onLiveData } from "./live.js";
+import { share } from "./game-link.js";
 
 const desktop = window.flightdeckBuildInfo;
 const OPTIONS_KEY = "flightdeck.taxi.options.v1";
 const options = { night: true, trackUp: false, voice: false, auto: true, feet: false, neon: "cyan", realNames: true, hidden: ["service"], ...read(OPTIONS_KEY, {}) };
-const saveOptions = () => write(OPTIONS_KEY, options);
+const sharePrefs = () => share("prefs", { neon: options.neon, feet: options.feet, realNames: options.realNames });
+const saveOptions = () => { write(OPTIONS_KEY, options); sharePrefs(); };
 const NEON = { cyan: "#00f0ff", green: "#39ff14", orange: "#ff8a00", violet: "#b26bff" };
 const neon = () => NEON[options.neon] || NEON.cyan;
 const alerts = createTaxiAlerts();
@@ -29,9 +32,7 @@ const visible = () => !$("page-taxi").hidden && !document.hidden;
 // ---------- airport data ----------
 const ENDPOINTS = ["https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter"];
 async function fetchOsm(centre) {
-  // Airport boundaries are often missing or mis-tagged in OSM, so search around the coordinates.
-  const around = `around:6500,${centre[1].toFixed(5)},${centre[0].toFixed(5)}`;
-  const query = `[out:json][timeout:60];(way(${around})["aeroway"~"^(runway|taxiway|taxilane|apron|holding_position|terminal|parking_position)$"];node(${around})["aeroway"~"^(parking_position|gate|holding_position)$"];relation(${around})["aeroway"~"^(runway|taxiway|taxilane|apron|terminal|parking_position)$"];);out geom;`;
+  const query = surfaceQuery(centre);
   let result = null, lastError = null;
   if (desktop?.osmSurface) result = await desktop.osmSurface(query);
   else for (const endpoint of ENDPOINTS) {
@@ -149,14 +150,17 @@ async function ensureMap() {
     style: { version: 8, sources: {}, layers: [{ id: "airport-canvas", type: "background", paint: { "background-color": "#101820" } }] },
     pitch: 0, maxPitch: 0, fadeDuration: 0
   });
-  map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "top-right");
-  map.addControl(new maplibregl.ScaleControl({ maxWidth: 120 }), "top-left");
+  map.addControl(new maplibregl.NavigationControl({ visualizePitch: false }), "bottom-right");
+  map.addControl(new maplibregl.ScaleControl({ maxWidth: 120 }), "bottom-right");
+  map.on("resize", makeRoom); makeRoom();
   map.on("error", event => console.warn("Taxi map:", event.error?.message));
   map.on("dragstart", () => setFollow(false));
   map.on("zoom", sizeMarker);
   await new Promise(resolve => map.once("load", resolve));
   mapReady = true;
 }
+/** On a wide screen the panel lies over the left of the map, so the middle of the view moves over. */
+function makeRoom() { if (map) map.setPadding({ left: !document.fullscreenElement && $("taxiStage").clientWidth >= 900 ? 330 : 0, top: 0, right: 0, bottom: 0 }); }
 /** Pixels per real metre at zoom 0. Everything on the pavement is drawn at its true size. */
 const pixelsPerMetre = () => 1 / (78271.517 * Math.cos((bounds[0][1] + bounds[1][1]) / 2 * Math.PI / 180));
 function real(width, least, from = 10) {
@@ -353,6 +357,8 @@ function planRoute(fit = true) {
     }
   }
   updateProgress(); drawRoute(true); renderHud();
+  // The tablet in the game shows the same clearance.
+  share("clearance", { tokens: plan.tokens, cross: plan.cross, from: plan.from, to: plan.to, hold: parseClearance($("taxiHoldRunway").value).tokens[0] || "" });
 }
 function renderTokens() {
   const chip = (label, remove) => h("span", { className: "taxi-route-token" }, label, h("button", { type: "button", "aria-label": `Remove ${label}`, onclick: event => { event.stopPropagation(); remove(); renderTokens(); planRoute(); } }, "×"));
@@ -437,11 +443,11 @@ function onLive(update) {
   if (Date.now() - hudAt > 200) { hudAt = Date.now(); updateProgress(); renderHud(); renderAlerts(); drawRoute(); }
 }
 export function showTaxi(open = true) {
-  desktop?.simLive?.(open);
+  needLive("taxi", open);
   if (!open) return;
   render();
   if (plan.tokens.length && airport && !route) planRoute(false);
-  requestAnimationFrame(() => map?.resize());
+  requestAnimationFrame(() => { map?.resize(); makeRoom(); });
 }
 
 export function initTaxi() {
@@ -482,7 +488,6 @@ export function initTaxi() {
   $("taxiAuto").onchange = event => { options.auto = event.target.checked; saveOptions(); lookedAt = 0; followAirport(); };
   $("taxiLayerPanel").replaceChildren(...LAYERS.map(([key, name]) => h("label", {}, h("input", { type: "checkbox", checked: !options.hidden.includes(key), onchange: event => { options.hidden = options.hidden.filter(k => k !== key); if (!event.target.checked) options.hidden.push(key); saveOptions(); applyLayers(); } }), ` ${name}`)));
   $("taxiLayerPanel").append(h("label", {}, h("input", { type: "checkbox", checked: options.realNames, onchange: event => { options.realNames = event.target.checked; saveOptions(); if (airport?.names) { useNames(airport, options.realNames); drawSurface(); planRoute(false); describe(); } } }), " Real taxiway and stand names"));
-  desktop?.onSimLive?.(onLive);
-  document.addEventListener("visibilitychange", () => { if (!$("page-taxi").hidden) desktop?.simLive?.(!document.hidden); });
+  onLiveData(onLive); sharePrefs();
   render();
 }

@@ -82,7 +82,7 @@ function createVpilotBridge({ token = crypto.randomBytes(24).toString("hex"), po
     sending.get(d?.id)?.finish(str(d.error, 300));
     reply(res, 202, { accepted: true });
   }
-  /** Sends a reply as the pilot. Only ever called from the app's own Send button. */
+  /** Sends a reply as the pilot. Only ever called from a Send button, here or on the tablet in the game. */
   function send({ type, to, text } = {}) {
     const words = str(text, 1000).replace(/\s+/g, " ").trim(), recipient = str(to, 20).trim().toUpperCase();
     if (!words) return Promise.resolve({ error: "Type a message first." });
