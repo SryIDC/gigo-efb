@@ -1,6 +1,8 @@
 // The In-flight and Fuel & Load apps: flight instruments and the aircraft's weights, from live data.
-import { $, h, nf, stat, empty, read, write } from "./ui.js";
+import { $, h, nf, stat, empty, read, write, fill } from "./ui.js";
 import { drawPfd, drawNd, fitCanvas } from "./instruments.js";
+import { flight } from "./flight-state.js";
+import { fuelCheck } from "./route.js";
 import { needLive, onLiveData } from "./live.js";
 
 const RANGES = [5, 10, 20, 40, 80, 160, 320], KEY = "flightdeck.nd.range.v1";
@@ -42,13 +44,21 @@ function level(name, value, limit, colour) {
   const bar = h("i", {}); bar.style.width = `${limit ? Math.max(0, Math.min(1, value / limit)) * 100 : 0}%`; bar.style.background = colour;
   return h("div", { className: "level" }, h("div", { className: "row between" }, h("span", {}, name), h("b", {}, limit ? `${kg(value)} of ${kg(limit)}` : kg(value))), h("div", { className: "bar" }, bar));
 }
+/** In flight: fuel against the plan at this point of the route, and what will be left at the end. */
+function fuelAhead(d) {
+  const f = plan?.units === "lb" ? .45359237 : 1, r = !d.onGround && flight.along && fuelCheck(flight.route, flight.along.alongNm, d.fuelKg / f); if (!r) return null;
+  const least = ((plan.fuel.Reserve || 0) + (plan.fuel.Alternate || 0)) * f, arrival = r.arrival * f, low = least > 0 && arrival < least;
+  return h("div", {}, h("h3", {}, "Fuel against the plan"), h("div", { className: "stats" }, stat("Planned here", kg(r.planned * f)), stat("Difference", `${r.difference >= 0 ? "+" : "−"}${nf(Math.abs(r.difference * f))} kg`), stat(`Expected at ${plan.destination.icao}`, kg(arrival)), stat("Alternate and reserve", kg(least))),
+    h("p", { className: low ? "warn-text" : "muted" }, low ? `You are expected to land with ${kg(least - arrival)} less than your alternate and reserve fuel.` : "The expected figure assumes the rest of the flight burns what the plan says."));
+}
 export function renderLoad() {
   const d = data, box = $("loadLive"); if (!box) return;
   if (!d || !Number.isFinite(d.weightKg)) return void box.replaceChildren(empty("Connect the simulator to see the fuel and weights of the aircraft you are flying."));
   const payload = [d.fuelKg, d.emptyKg].every(Number.isFinite) ? Math.max(0, d.weightKg - d.fuelKg - d.emptyKg) : null, planned = plan?.units === "lb" ? plan.fuel.Block * .45359237 : plan?.fuel.Block;
-  box.replaceChildren(h("h2", {}, d.aircraftTitle || "Aircraft"), ...(Number.isFinite(d.fuelKg) ? [level("Fuel", d.fuelKg, d.fuelCapacityKg || planned, "var(--green)")] : []), level("Weight", d.weightKg, d.maxTakeoffKg, "var(--accent)"),
+  fill(box, h("h2", {}, d.aircraftTitle || "Aircraft"), ...(Number.isFinite(d.fuelKg) ? [level("Fuel", d.fuelKg, d.fuelCapacityKg || planned, "var(--green)")] : []), level("Weight", d.weightKg, d.maxTakeoffKg, "var(--accent)"),
     h("div", { className: "stats" }, stat("Payload", kg(payload)), stat("Empty weight", kg(d.emptyKg)), stat("Maximum weight", kg(d.maxTakeoffKg)), stat("Centre of gravity", Number.isFinite(d.cgPercent) ? `${d.cgPercent.toFixed(1)}%` : "—"),
       stat("Fuel flow", flow > 1 ? `${nf(flow)} kg/h` : "—"), stat("Endurance", flow > 1 ? `${Math.floor(d.fuelKg / flow)} h ${String(Math.floor(d.fuelKg / flow % 1 * 60)).padStart(2, "0")} min` : "—")),
+    fuelAhead(d),
     planned && d.onGround ? h("p", { className: Math.abs(d.fuelKg - planned) < planned * .03 ? "muted" : "muted warn-text" }, `Your plan calls for ${kg(planned)} of block fuel. On board now: ${kg(d.fuelKg)}.`) : null);
 }
 export function initCockpit() {

@@ -1,7 +1,7 @@
 import { $, h, nf, heading, stat, empty, toast, notify, read, readText, write, loadMapLibrary, say } from "./ui.js";
 import { buildTablet, startTablet, present, tickTablet, showSim, showFlight, showWeather } from "./tablet.js";
 import { initAirportSearch } from "./airport-search.js";
-import { decodeMetar, runwayWind } from "./metar.js";
+import { decodeMetar, runwayWind, windText } from "./metar.js";
 import { parseOfp } from "./ofp.js";
 import { profiles, profileFor } from "./checklists.js";
 import { startRadar, stopRadar, setOwnAircraft, setPlannedRoute, unwrap } from "./radar.js";
@@ -11,8 +11,20 @@ import { initAtcCallouts, setAtcPosition } from "./atc-callouts.js";
 import { initVpilot, showVpilot, markMessagesRead } from "./vpilot.js";
 import { initCockpit, showCockpit, setCockpitRoute, setCockpitAircraft, renderLoad } from "./cockpit.js";
 import { initGameLink, showGameLink, share } from "./game-link.js";
-import { initSearch } from "./search.js";
+import { initSearch, openAirport } from "./search.js";
 import { initPerformance, showPerformance } from "./performance-page.js";
+import { initEvents, showEvents } from "./events.js";
+import { renderRadio } from "./scratchpad.js";
+import { initFeed } from "./vatsim-feed.js";
+import { setPlan, setAircraft, flight as flightNow } from "./flight-state.js";
+import { loadRunways, runwayEnd, rankRunways } from "./runways.js";
+import { deleteAll as deleteFlights } from "./flight-store.js";
+import { initAtcAhead, showAtcAhead } from "./apps/atc-ahead.js";
+import { initDescent, showDescent } from "./apps/descent.js";
+import { initDiversion, showDiversion } from "./apps/diversion.js";
+import { initSun, showSun } from "./apps/sun.js";
+import { initDebrief, showDebrief, noteLanding } from "./apps/debrief.js";
+import { showCalculator } from "./apps/calculator.js";
 
 // The tablet moves the pages into its app windows, so it comes before anything that uses them.
 buildTablet();
@@ -54,7 +66,8 @@ const pageIds = [...document.querySelectorAll("#windows section.page[id^=page-]"
 const APP_HOOKS = {
   account: on => { if (on) $("accountFrame").src = "account-settings.html"; },
   weather: on => { if (on) loadFlightWeather(); }, overview: on => { if (on) loadFlightWeather(); },
-  events: on => { if (on && !networkEvents.length) loadEvents(); },
+  events: on => { if (on) showEvents(); },
+  atcahead: showAtcAhead, descent: showDescent, divert: showDiversion, sun: showSun, debrief: showDebrief, calculator: showCalculator,
   radar: on => { if (on) { startRadar(api); loadVatsimAccount(); } else stopRadar(); },
   intelligence: on => { if (on) renderIntelligence(); showCockpit(on); },
   aircraft: on => { if (on) renderLoad(); }, monitor: on => { if (on) renderMonitor(); },
@@ -93,7 +106,7 @@ function setFlight(next) {
 
 function renderFlight() {
   disposeRouteMaps();
-  showFlight(ofp); share("flight", ofp); setCockpitRoute(plannedPoints(), ofp);
+  setPlan(ofp); showFlight(ofp); share("flight", ofp); setCockpitRoute(plannedPoints(), ofp);
   if (!ofp) {
     const hero = [
       h("div", { className: "row between" }, h("h2", {}, "Current flight"), h("span", { className: "chip" }, "Awaiting SimBrief OFP")),
@@ -304,7 +317,7 @@ $("saveFlight").onclick = () => {
   const f = formFlight();
   if (!f.dep || !f.arr) return toast("Enter a departure and arrival first.");
   setFlight(f);
-  db.history = [{ ...f, date: new Date().toISOString() }, ...db.history].slice(0, 100);
+  db.history = [{ ...f, date: new Date().toISOString() }, ...db.history].slice(0, 1000);
   save(); renderHistory(); toast("Flight saved to logbook");
 };
 $("newFlight").onclick = () => {
@@ -312,112 +325,15 @@ $("newFlight").onclick = () => {
   clearOfp(); wx.clear(); ready.reset(); setFlight(emptyFlight()); show("flight"); $("dep").focus();
 };
 
-// ---------- VATSIM network events ----------
-let networkEvents = [];
-const EVENT_INTEREST_KEY = "flightdeck.vatsim.events.interested.v1";
-let interestedEvents = read(EVENT_INTEREST_KEY, {});
-const EVENT_REMIND_KEY = "flightdeck.vatsim.events.reminders.v1";
-let remindEvents = read(EVENT_REMIND_KEY, {});
-const DISCORD_PREF_KEY = "flightdeck.vatsim.events.discord.v1";
-let discordPrefs = read(DISCORD_PREF_KEY, { enabled:false, url:"", sentIds:null });
-const saveInterested = () => write(EVENT_INTEREST_KEY, interestedEvents);
-function toggleEventReminder(event, button) {
-  const id=String(event.id ?? event.name ?? ""); if(!id)return;
-  if(remindEvents[id]) { delete remindEvents[id]; write(EVENT_REMIND_KEY,remindEvents); button.textContent="🔔 Remind me"; button.classList.remove("interested"); toast("Event reminder turned off."); return; }
-  const start=new Date(event.start_time).getTime(); if(!Number.isFinite(start)||start<=Date.now()){toast("This event has already started or has an invalid start time.");return;}
-  remindEvents[id]={id,name:event.name||"VATSIM event",start_time:event.start_time,notified:{}}; write(EVENT_REMIND_KEY,remindEvents);
-  if("Notification" in window&&Notification.permission==="default")Notification.requestPermission().catch(()=>{});
-  button.textContent="🔔 Reminder on";button.classList.add("interested");toast("Reminder enabled. You’ll get alerts 2 hours, 1 hour and 30 minutes before the event while the app is running.");checkEventReminders();
-}
-function toggleEventInterest(event, button) {
-  const id = String(event.id ?? event.name ?? "");
-  if (!id) return;
-  if (interestedEvents[id]) {
-    delete interestedEvents[id]; saveInterested();
-    button.textContent = "♡ Interested"; button.classList.remove("interested");
-    toast("Removed from your interested events.");
-    return;
-  }
-  interestedEvents[id] = { id, name: event.name || "VATSIM event", start_time: event.start_time };
-  saveInterested(); button.textContent = "♥ Interested"; button.classList.add("interested");
-}
-function checkEventReminders() {
-  const now = Date.now(); let changed = false;
-  const reminders = [{ key: "2h", ms: 2 * 60 * 60 * 1000 }, { key: "1h", ms: 60 * 60 * 1000 }, { key: "30m", ms: 30 * 60 * 1000 }];
-  for (const [id, item] of Object.entries(remindEvents)) {
-    const start = new Date(item.start_time).getTime();
-    if (!Number.isFinite(start)) continue;
-    if (!item.notified || typeof item.notified !== "object") item.notified = {};
-    // Opening the app shortly before an event gives one alert, not one for every time already passed.
-    const due = reminders.filter(r => !item.notified[r.key] && now >= start - r.ms && now < start);
-    if (due.length) {
-      const minutes = Math.max(1, Math.round((start - now) / 60000));
-      const away = minutes >= 90 ? `${Math.round(minutes / 60)} hours` : minutes >= 55 && minutes <= 65 ? "1 hour" : `${minutes} minutes`;
-      notify({ page: "events", title: `${item.name} in ${away}`, text: `Starts ${eventDate(item.start_time)}`, tag: `vatsim-event-${id}` });
-      for (const r of due) item.notified[r.key] = true;
-      changed = true;
-    }
-    if (now > start + 24 * 60 * 60 * 1000) { delete remindEvents[id]; changed = true; }
-  }
-  if (changed) write(EVENT_REMIND_KEY, remindEvents);
-}
-const eventDate = value => { const date = new Date(value); return Number.isNaN(date.getTime()) ? "Time not available" : date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short", timeZone: "UTC" }) + " UTC"; };
-function renderEvents() {
-  const query = $("eventsSearch").value.trim().toLowerCase(), type = $("eventsType").value;
-  const filtered = networkEvents.filter(event => {
-    const airports = (event.airports || []).map(a => a.icao).join(" ");
-    const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" ")).join(" ");
-    return (!type || event.type === type) && [event.name,event.type,event.short_description,event.description,airports,organizers].join(" ").toLowerCase().includes(query);
-  });
-  $("eventsGrid").replaceChildren(...filtered.map(event => {
-    const airports = (event.airports || []).map(a => a.icao).filter(Boolean).join(" · ");
-    const organizers = (event.organisers || []).map(o => [o.region,o.division,o.subdivision].filter(Boolean).join(" / ")).filter(Boolean).join(", ");
-    const banner = event.banner && /^https:\/\//i.test(event.banner) ? h("img", { className: "event-banner", src: event.banner, alt: "", loading: "lazy" }) : null;
-    const routeList = (event.routes || []).map(route => (route.departure || "?") + " → " + (route.arrival || "?") + (route.route ? " · " + route.route : "")).join("\n");
-    const description = String(event.short_description || event.description || "No event description provided.").replace(/<[^>]*>/g, " ").replace(/&nbsp;/g, " ").replace(/&amp;/g, "&").trim();
-    const link = /^https:\/\/(my\.vatsim\.net|vatsim\.net)\//i.test(event.link || "") ? event.link : "https://my.vatsim.net/events";
-    return h("article", { className: "card event-card" }, banner,
-      h("div", { className: "row between" }, h("span", { className: "chip" }, event.type || "Event"), h("span", { className: "muted" }, "#" + (event.id ?? ""))),
-      h("h2", {}, event.name || "Untitled event"),
-      h("p", { className: "event-time" }, "START · " + eventDate(event.start_time)),
-      h("p", { className: "event-time" }, "END · " + eventDate(event.end_time)),
-      airports ? h("p", { className: "event-airports" }, "✈ " + airports) : null,
-      organizers ? h("p", { className: "muted" }, "Organised by " + organizers) : null,
-      h("p", { className: "event-description" }, description || "Event details available on VATSIM."),
-      routeList ? h("details", {}, h("summary", {}, "Published routes"), h("pre", { className: "event-routes" }, routeList)) : null,
-      h("div", { className: "row event-actions" },
-        h("button", { className: "btn" + (interestedEvents[String(event.id ?? event.name ?? "")] ? " interested" : ""), onclick: e => toggleEventInterest(event, e.currentTarget) }, interestedEvents[String(event.id ?? event.name ?? "")] ? "♥ Interested" : "♡ Interested"),
-        new Date(event.start_time) > Date.now() && h("button", { className: "btn" + (remindEvents[String(event.id ?? event.name ?? "")] ? " interested" : ""), onclick: e => toggleEventReminder(event, e.currentTarget) }, remindEvents[String(event.id ?? event.name ?? "")] ? "🔔 Reminder on" : "🔔 Remind me"),
-        h("a", { className: "btn primary", href: link, target: "_blank", rel: "noopener noreferrer" }, "Event details ↗")));
-  }));
-  $("eventsStatus").textContent = filtered.length ? "Showing " + filtered.length + " of " + networkEvents.length + " current and upcoming events · Times shown in UTC." : networkEvents.length ? "No events match your search." : "No events available yet.";
-}
-async function loadEvents() {
-  $("eventsRefresh").disabled = true; $("eventsStatus").textContent = "Fetching current and upcoming VATSIM events…";
-  try {
-    let result;
-    if (desktop?.events) result = await desktop.events();
-    else result = await api("events", {}).catch(() => null);
-    // Static hosting such as GitHub Pages has no /api, so ask VATSIM directly there.
-    if (!desktop?.events && result?.status !== 200) { const response = await fetch("https://my.vatsim.net/api/v2/events/latest", { headers: { Accept: "application/json" }, cache: "no-store" }); result = { status: response.status, body: await response.json() }; }
-    if (result.status !== 200) throw new Error(result.body?.error || "VATSIM Events API request failed.");
-    networkEvents = Array.isArray(result.body.events) ? result.body.events : Array.isArray(result.body.data) ? result.body.data : [];
-    networkEvents.sort((a,b) => new Date(a.start_time) - new Date(b.start_time));
-    renderEvents();
-    notifyDiscordNewEvents(networkEvents);
-  } catch (error) { $("eventsStatus").textContent = "Could not load events: " + error.message; $("eventsGrid").replaceChildren(empty("Check your internet connection and refresh. Events are provided by VATSIM.")); }
-  finally { $("eventsRefresh").disabled = false; }
-}
-$("eventsRefresh").onclick = loadEvents;
-$("eventsSearch").oninput = renderEvents;
-$("eventsType").onchange = renderEvents;
-
 // ---------- weather ----------
+let runwayData = null;
+/** True runway headings make the wind components exact. The cards are drawn again once they are loaded. */
+const needRunways = () => { if (!runwayData) loadRunways().then(data => { runwayData = data; renderWeather(); }, () => {}); };
 function weatherCard(label, icao, entry, span) {
   const node = card(null);
   node.classList.add(span);
   const data = entry?.data, metar = data?.metar ? decodeMetar(data.metar) : null;
-  const runway = data?.metar && (icao === ofp?.origin.icao ? ofp.origin.runway : icao === ofp?.destination.icao ? ofp.destination.runway : ""), wind = runway && runwayWind(data.metar, runway);
+  const runway = data?.metar && (icao === ofp?.origin.icao ? ofp.origin.runway : icao === ofp?.destination.icao ? ofp.destination.runway : ""), field = runwayData?.[icao], wind = runway && runwayWind(data.metar, runway, runwayEnd(field, runway)?.heading), best = field && data?.metar ? rankRunways(field, data.metar)[0] : null;
   node.append(h("div", { className: "row between" }, h("h2", {}, `${label} · ${icao}`), metar?.category && h("span", { className: `chip ${metar.category}` }, metar.category)));
   if (!entry || (entry.loading && !data)) node.append(h("p", { className: "muted" }, "Loading report…"));
   else if (entry.error && !data) node.append(h("p", { className: "error" }, entry.error));
@@ -429,7 +345,7 @@ function weatherCard(label, icao, entry, span) {
       node.append(
         h("div", { className: "raw" }, data.metar),
         h("div", { className: "stats" },
-          stat("Wind", metar.wind), wind && stat(`Runway ${runway}, about`, wind.text), stat("Visibility", metar.visibility), stat("Cloud", metar.clouds.join(", ")),
+          stat("Wind", metar.wind), wind && stat(`Planned runway ${runway}`, wind.text), best?.wind && best.ident !== runway && stat(`Best into wind: ${best.ident}`, windText(best.wind)), stat("Visibility", metar.visibility), stat("Cloud", metar.clouds.join(", ")),
           stat("Temp / dew point", metar.temp === null ? "" : `${metar.temp}° / ${metar.dew ?? "—"}°C`),
           stat("QNH", metar.qnh), stat("Weather", metar.weather.join(" "))),
         h("p", { className: `muted${age > 90 ? " error" : ""}` }, age === null ? `Source: ${data.source}` : `Observed ${age} min ago · ${data.source}`));
@@ -461,6 +377,7 @@ function renderWeather() {
   if (!$("page-intelligence").hidden) renderIntelligence();
 }
 async function loadWeather(icao, force = false) {
+  needRunways();
   const cached = wx.get(icao);
   if (cached?.loading || (!force && cached?.data && !cached.error && Date.now() - cached.at < 5 * 60000)) return renderWeather();
   wx.set(icao, { ...cached, loading: true }); renderWeather();
@@ -588,87 +505,22 @@ async function fetchMetar(icao) {
 }
 initPerformance({ importPlan: fetchOfp, fetchMetar, calculated: () => ready.auto("perf") });
 
-// ---------- ATC scratchpad and logbook ----------
-const SCRATCH_KEY = "flightdeck.atc.scratchpad.pages.v1";
-const SCRATCH_LEGACY_KEY = "flightdeck.atc.scratchpad.v1";
-let scratchCanvas, scratchCtx, scratchDpr = 1, scratchTool = "pen", scratchDrawing = false, scratchLast = null, scratchSized = false;
-let scratchUndoStack = [], scratchPages = [], scratchActivePage = 0;
-function scratchLoadPages() {
-  try { const saved=JSON.parse(localStorage.getItem(SCRATCH_KEY)||"null"); if(saved?.pages?.length){scratchPages=saved.pages;scratchActivePage=Math.max(0,Math.min(saved.active||0,scratchPages.length-1));return;} } catch {}
-  let legacy=""; try { legacy=localStorage.getItem(SCRATCH_LEGACY_KEY)||""; } catch {}
-  scratchPages=[{id:1,name:"Page 1",data:legacy}]; scratchActivePage=0; scratchPersistPages();
-}
-function scratchPersistPages() { try { localStorage.setItem(SCRATCH_KEY,JSON.stringify({pages:scratchPages,active:scratchActivePage})); return true; } catch { const status=$("scratchSaved"); if(status)status.textContent="Storage full. Delete a page to save new notes."; return false; } }
-function scratchSave() {
-  if(!scratchSized||!scratchPages.length)return;
-  try { scratchPages[scratchActivePage].data=scratchCanvas.toDataURL("image/png"); if(scratchPersistPages())$("scratchSaved").textContent="All pages saved locally"; }
-  catch { $("scratchSaved").textContent="Autosave unavailable"; }
-}
-function scratchRenderPageTabs() {
-  const host=$("scratchPages"); if(!host)return; host.innerHTML="";
-  scratchPages.forEach((page,index)=>{const btn=document.createElement("button");btn.type="button";btn.className="btn small scratch-page-tab"+(index===scratchActivePage?" active":"");btn.textContent=page.name;btn.setAttribute("role","tab");btn.setAttribute("aria-selected",String(index===scratchActivePage));btn.onclick=()=>scratchSwitchPage(index);host.appendChild(btn);});
-}
-function scratchSwitchPage(index) {
-  if(index===scratchActivePage||index<0||index>=scratchPages.length)return;
-  scratchSave();scratchActivePage=index;scratchUndoStack=[];scratchRenderPageTabs();scratchClearCanvas();
-  scratchLoadImage(scratchPages[index].data,()=>$("scratchSaved").textContent="Page "+(index+1)+" loaded");
-}
-function scratchClearCanvas() {
-  if(!scratchCtx||!scratchCanvas)return;
-  scratchCtx.save();scratchCtx.setTransform(1,0,0,1,0,0);scratchCtx.globalCompositeOperation="source-over";scratchCtx.globalAlpha=1;
-  scratchCtx.clearRect(0,0,scratchCanvas.width,scratchCanvas.height);scratchCtx.fillStyle="#0b121b";scratchCtx.fillRect(0,0,scratchCanvas.width,scratchCanvas.height);scratchCtx.restore();
-}
-function scratchSnapshot() {
-  if (!scratchCanvas) return;
-  scratchUndoStack.push(scratchCanvas.toDataURL("image/png"));
-  if (scratchUndoStack.length > 20) scratchUndoStack.shift();
-}
-function scratchLoadImage(src, after) {
-  if (!src || !scratchCtx) return after?.();
-  const img = new Image();
-  img.onload = () => { scratchCtx.save(); scratchCtx.setTransform(1,0,0,1,0,0); scratchCtx.globalAlpha=1; scratchCtx.globalCompositeOperation="source-over"; scratchCtx.fillStyle="#0b121b"; scratchCtx.fillRect(0,0,scratchCanvas.width,scratchCanvas.height); const scale=Math.min(scratchCanvas.width/img.width,scratchCanvas.height/img.height); scratchCtx.drawImage(img,0,0,img.width*scale,img.height*scale); scratchCtx.restore(); after?.(); };
-  img.onerror = () => after?.(); img.src = src;
-}
-function setupScratchpad() {
-  scratchCanvas = $("scratchCanvas"); if (!scratchCanvas || scratchCanvas.dataset.ready) return;
-  scratchCanvas.dataset.ready = "1";
-  scratchCtx = scratchCanvas.getContext("2d");
-  // The page's saved drawing is the source, never the canvas: a hidden page has no size, and
-  // reading the canvas back at that moment would replace the drawing with an empty one.
-  const resize = () => {
-    const rect = scratchCanvas.getBoundingClientRect(), dpr = Math.min(window.devicePixelRatio || 1, 2);
-    const width = Math.round(rect.width * dpr), height = Math.round(rect.height * dpr);
-    if (!width || !height || (scratchCanvas.width === width && scratchCanvas.height === height && scratchSized)) return;
-    if (scratchDrawing) finish();
-    scratchSized = true;
-    scratchCanvas.width = width; scratchCanvas.height = height;
-    scratchCtx.setTransform(dpr,0,0,dpr,0,0); scratchCtx.lineCap = "round"; scratchCtx.lineJoin = "round";
-    scratchClearCanvas();
-    scratchLoadImage(scratchPages[scratchActivePage]?.data);
-  };
-  scratchLoadPages(); new ResizeObserver(resize).observe(scratchCanvas.parentElement);
-  document.querySelectorAll("[data-scratch-tool]").forEach(btn => btn.addEventListener("click", () => {
-    scratchTool = btn.dataset.scratchTool;
-    document.querySelectorAll("[data-scratch-tool]").forEach(b => { const active=b===btn; b.classList.toggle("active",active); b.setAttribute("aria-pressed",String(active)); });
-  }));
-  const point = e => { const r=scratchCanvas.getBoundingClientRect(); return {x:e.clientX-r.left,y:e.clientY-r.top}; };
-  const begin = e => { if(e.button!==undefined&&e.button!==0)return; e.preventDefault(); scratchSnapshot(); scratchDrawing=true; scratchLast=point(e); scratchCanvas.setPointerCapture?.(e.pointerId); scratchCtx.beginPath(); scratchCtx.moveTo(scratchLast.x,scratchLast.y); scratchCtx.globalCompositeOperation=scratchTool==="eraser"?"destination-out":"source-over"; scratchCtx.strokeStyle=scratchTool==="pencil"?"#c8d4df":$("scratchColor").value; scratchCtx.globalAlpha=scratchTool==="pencil"?.72:1; scratchCtx.lineWidth=Number($("scratchSize").value)*(scratchTool==="eraser"?3:scratchTool==="pencil"?.65:1); scratchCtx.lineTo(scratchLast.x+.1,scratchLast.y+.1); scratchCtx.stroke(); };
-  const move = e => { if(!scratchDrawing)return; const p=point(e); scratchCtx.beginPath(); scratchCtx.moveTo(scratchLast.x,scratchLast.y); scratchCtx.lineTo(p.x,p.y); scratchCtx.stroke(); scratchLast=p; };
-  const finish = () => { if(!scratchDrawing)return; scratchDrawing=false; scratchLast=null; scratchCtx.globalAlpha=1; scratchCtx.globalCompositeOperation="source-over"; scratchSave(); };
-  scratchCanvas.addEventListener("pointerdown",begin); scratchCanvas.addEventListener("pointermove",move); scratchCanvas.addEventListener("pointerup",finish); scratchCanvas.addEventListener("pointercancel",finish); scratchCanvas.addEventListener("pointerleave",e=>{if(!e.buttons)finish();});
-  $("scratchUndo").onclick = () => { const prev=scratchUndoStack.pop(); if(prev) scratchLoadImage(prev,scratchSave); else toast("Nothing to undo."); };
-  $("scratchClear").onclick = () => { scratchSnapshot(); scratchClearCanvas(); scratchSave(); };
-  $("scratchAddPage").onclick = () => { scratchSave(); scratchPages.push({id:Date.now(),name:"Page "+(Math.max(...scratchPages.map(p=>Number(p.name.match(/\d+/)?.[0])||0))+1),data:""}); scratchActivePage=scratchPages.length-1; scratchUndoStack=[]; scratchRenderPageTabs(); scratchClearCanvas(); scratchSave(); };
-  $("scratchDeletePage").onclick = () => { if(scratchPages.length<=1){scratchClearCanvas();scratchSave();return;} scratchPages.splice(scratchActivePage,1); scratchActivePage=Math.max(0,scratchActivePage-1); scratchUndoStack=[]; scratchRenderPageTabs(); scratchClearCanvas(); scratchLoadImage(scratchPages[scratchActivePage].data,scratchSave); };
-  scratchRenderPageTabs();
-}
-function renderRadio() { setupScratchpad(); }
-
+// ---------- logbook ----------
+const hours = seconds => `${Math.floor(seconds / 3600)}:${String(Math.floor(seconds / 60) % 60).padStart(2, "0")}`;
 function renderHistory() {
+  const flown = db.history.filter(f => f.airSec), sum = key => flown.reduce((n, f) => n + (f[key] || 0), 0);
+  $("logTotals").replaceChildren(stat("Recorded flights", String(flown.length)), stat("Block time", hours(sum("blockSec"))), stat("Air time", hours(sum("airSec"))), stat("Distance", `${nf(sum("distanceNm"))} NM`), stat("Landings", nf(sum("landings"))));
   $("history").replaceChildren(...(db.history.length ? db.history.map(f => h("div", { className: "item" },
-    h("span", {}, h("b", {}, `${f.dep} → ${f.arr}`), ` ${f.callsign || ""} ${f.aircraft || ""}`, h("br"), h("small", { className: "muted" }, new Date(f.date).toLocaleString())),
-    h("button", { className: "btn small", onclick: () => { const { date, ...saved } = f; setFlight(saved); show("flight"); } }, "Load")))
-    : [empty("Saved flights appear here.")]));
+    h("span", {}, h("b", {}, `${f.dep || "—"} → ${f.arr || "—"}`), ` ${f.callsign || ""} ${f.aircraft || ""}`, h("br"), h("small", { className: "muted" }, `${new Date(f.date).toLocaleString()}${f.airSec ? ` · ${hours(f.airSec)} in the air · ${nf(f.distanceNm)} NM` : " · saved plan"}`)),
+    f.touchdown ? h("span", { className: "chip" }, `${nf(Math.abs(f.touchdown))} fpm`) : null,
+    h("button", { className: "btn small", onclick: () => { setFlight(Object.fromEntries(fieldIds.map(id => [id, f[id] ?? ""]))); show("flight"); } }, "Load")))
+    : [empty("Flights you fly with the simulator connected are logged here by themselves.")]));
+}
+/** Adds a recorded flight. The callsign's plan fills in the route when it matches. */
+function logFlight(f) {
+  const same = ofp && ofp.origin.icao === f.dep && ofp.destination.icao === f.arr;
+  db.history = [{ dep: f.dep, arr: f.arr, altn: "", callsign: f.callsign, aircraft: f.type, cruise: same ? ofp.cruiseFt ?? "" : "", route: same ? ofp.route : "", date: new Date(f.outAt).toISOString(), blockSec: f.blockSec, airSec: f.airSec, distanceNm: Math.round(f.distanceNm), landings: f.landings, touchdown: f.landing?.vs ?? null }, ...db.history].slice(0, 1000);
+  save(); renderHistory();
 }
 $("clearHistory").onclick = () => { if (confirm("Delete all saved flights?")) { db.history = []; save(); renderHistory(); } };
 const profileFields = { name: "pilotName", aircraft: "pilotAircraft", home: "homeAirport" };
@@ -722,7 +574,7 @@ function renderMonitor() {
 }
 const flightMonitor = createFlightMonitor({
   onTakeoff(event) { monitorRecords.takeoff = event; write(MONITOR_KEY, monitorRecords); notifyQuality("takeoff", event); renderMonitor(); },
-  onLanding(event) { if (lastTouch && Math.abs(lastTouch.time - event.time) < 60000) Object.assign(event, { touch: lastTouch }); monitorRecords.landing = event; write(MONITOR_KEY, monitorRecords); notifyQuality("landing", event); renderMonitor(); },
+  onLanding(event) { if (lastTouch && Math.abs(lastTouch.time - event.time) < 60000) Object.assign(event, { touch: lastTouch }); noteLanding(event); monitorRecords.landing = event; write(MONITOR_KEY, monitorRecords); notifyQuality("landing", event); renderMonitor(); },
   onGoAround(event) { goAround = event; notify({ page: "intelligence", title: "Possible go-around", text: "A climb was detected after a low approach.", tag: "go-around" }); }
 });
 let goAround = null, lastTouch = null;
@@ -758,6 +610,7 @@ function renderSim(s) {
     stat("Indicated airspeed", `${nf(d.indicatedAirspeedKt)} kt`), stat("Vertical speed", `${nf(d.verticalSpeedFpm)} fpm`),
     stat("Callsign", d.callsign), stat("State", d.onGround ? "On ground" : "Airborne")] : []));
   setOwnAircraft(d);
+  setAircraft(d);
   monitorSample(d);
   setTaxiAircraft(d);
   setAtcPosition(d);
@@ -901,20 +754,6 @@ $("update").onclick = async () => {
   try { toast((await desktop.checkForUpdates()).message); } catch { toast("Update check failed."); }
   button.disabled = false;
 };
-$("loadEvents").onclick = async () => {
-  const status = $("eventStatus"), list = $("events");
-  status.textContent = "Loading…"; list.replaceChildren();
-  try {
-    const res = await fetch("/api/vatsim/events", { cache: "no-store" });
-    const data = await res.json();
-    if (!res.ok) { status.textContent = data.error || "Not available."; return; }
-    status.textContent = data.events.length ? `${data.events.length} recent events` : "No events received yet.";
-    list.replaceChildren(...[...data.events].reverse().map(e => h("div", { className: "item" }, h("span", {},
-      h("b", {}, `${e.action === "member_created_action" ? "Member created" : "Member updated"} · ${e.memberId}`), h("br"),
-      h("small", { className: "muted" }, `${e.authority} · ${new Date(e.timestamp * 1000).toLocaleString()}`),
-      (e.changes || []).map(c => h("div", { className: "muted" }, `${c.field}: ${c.before ?? "—"} → ${c.after ?? "—"}`))))));
-  } catch { status.textContent = "Not available. This needs the Cloudflare deployment with event storage set up."; }
-};
 
 // ---------- settings ----------
 function applyPrefs() {
@@ -945,10 +784,11 @@ $("importAll").onchange = async event => {
   } catch { toast("That is not a Flight EFB backup file."); }
   event.target.value = "";
 };
-$("resetAll").onclick = () => {
+$("resetAll").onclick = async () => {
   if (!confirm("Delete all Flight EFB data stored on this device?")) return;
   // Everything this app stores starts with "flightdeck.", including notes and the Discord webhook.
   for (const key of Object.keys(localStorage)) if (key.startsWith("flightdeck.")) localStorage.removeItem(key);
+  await deleteFlights();
   location.reload();
 };
 
@@ -997,20 +837,20 @@ $("staticId").value = readText(KEYS.static);
 // users must explicitly import a fresh SimBrief OFP or perform an airport lookup.
 try { localStorage.removeItem(KEYS.ofp); } catch {}
 applyPrefs(); setInterval(tick, 1000);
-setInterval(checkEventReminders, 30000);
-checkEventReminders();
 
 // ---------- Flight intelligence + Taxi Assistant ----------
 // Derived only from actual SimConnect data.
 function efbPhase(d) {
   if (!d) return "Waiting for simulator";
-  if (d.onGround) return d.groundSpeedKt > 35 ? "Takeoff / landing roll" : d.groundSpeedKt > 2 ? "Taxi" : "Parked";
-  if (d.verticalSpeedFpm > 500) return "Climb";
-  if (d.verticalSpeedFpm < -500) return d.altitudeFt < 10000 ? "Approach / descent" : "Descent";
-  return d.altitudeFt < 10000 ? "Low-level flight" : "Cruise";
+  if (d.onGround) return d.groundSpeedKt > 40 ? "Takeoff / landing roll" : d.groundSpeedKt > 2 ? "Taxi" : "Parked";
+  const agl = d.altitudeAglFt ?? d.altitudeFt, along = flightNow.along, late = along ? along.alongNm > along.remainingNm : null;
+  if (d.verticalSpeedFpm > 400) return "Climb";
+  if (d.verticalSpeedFpm < -400) return agl < 4000 || (late && along.remainingNm < 30) ? "Approach" : "Descent";
+  if (agl < 4000 && late !== false) return "Approach";
+  return ofp?.cruiseFt ? (d.altitudeFt > ofp.cruiseFt - 3000 ? "Cruise" : "Level flight") : d.altitudeFt < 10000 ? "Low-level flight" : "Cruise";
 }
 function renderIntelligence() {
-  const phase=$("intelPhase"), stats=$("intelStats"), actions=$("intelActions"), plan=$("intelPlan");
+  const phase=$("intelPhase"), stats=$("intelStats"), plan=$("intelPlan");
   if (!phase) return;
   const d=previousTelemetry, p=ofp;
   phase.textContent=efbPhase(d); phase.className="chip"+(d?" ok":" warn");
@@ -1023,46 +863,20 @@ function renderIntelligence() {
     goText.textContent=recent?`Lowest point ${nf(goAround.altitudeFt)} ft at ${zulu(new Date(goAround.time))}, then a sustained climb. Detection is heuristic, so confirm it yourself.`:"Watching for a sustained descent below 3,000 ft above ground followed by a sustained climb without touching down. Unusual manoeuvres can be missed or flagged by mistake.";
   }
   $("intelStatus").textContent=d?"Live SimConnect values. Flight level is derived from pressure altitude at standard pressure. METAR QNH is shown as context and is not applied to cruise flight levels.":"Connect to MSFS in Sim Link to populate this dashboard with live values.";
-  const hints={"Parked":["Before taxi: verify route, ATIS/weather, checklist and clearance."],"Taxi":["Taxi: keep eyes on the simulator cockpit and airport chart; this page does not provide taxi clearances."],"Takeoff / landing roll":["Roll: monitor speed and runway awareness. No takeoff/landing guidance is issued."],"Climb":["Climb: monitor altitude, speed and vertical trend."],"Cruise":["Cruise: compare actual position and altitude with your SimBrief plan."],"Descent":["Descent: review destination weather, approach charts and arrival plan."],"Approach / descent":["Approach: use your aircraft's procedures and official simulator charts."]};
-  actions.replaceChildren(...(d?(hints[efbPhase(d)]||["Flight phase is inferred from telemetry; use aircraft procedures and charts."]).map(t=>h("div",{className:"item"},t)):[h("div",{className:"empty"},"No live simulator actions until telemetry is available.")]));
   plan.replaceChildren(...(p?[stat("Route",p.origin.icao+" → "+p.destination.icao),stat("Alternate",p.alternate.icao||"—"),stat("Block time",p.blockSec?nf(p.blockSec/60)+" min":"—"),stat("Planned cruise",p.cruiseFt?nf(p.cruiseFt)+" ft":"—"),stat("Route distance",p.distanceNm?nf(p.distanceNm)+" NM":"—"),stat("Aircraft",p.aircraft||flight.aircraft||"—")]:[h("div",{className:"empty"},"Import a SimBrief OFP to show flight plan context.")]));
   const weather=[]; for(const [label,icao] of airports()){const record=wx.get(icao);const report=record?.data?.metar;const decoded=report?decodeMetar(report):null;weather.push(h("div",{className:"item"},h("span",{},h("b",{},label+" · "+icao),h("small",{className:"muted"},report||record?.error||"Weather not loaded yet. Open Weather to refresh.")),h("span",{className:"chip "+(decoded?.category||"warn")},decoded?.category||"N/A")));} $("intelWeather").replaceChildren(...weather);
 }
-// ---------- Optional Discord event updates ----------
-// Webhook URL is user-provided, stored locally, and never sent to our own server.
-function validDiscordWebhook(value) { try { const u = new URL(value); const parts = u.pathname.split("/"); return u.protocol === "https:" && u.hostname === "discord.com" && parts[1] === "api" && parts[2] === "webhooks" && /^\d+$/.test(parts[3] || "") && Boolean(parts[4]); } catch { return false; } }
-function saveDiscordSettings() {
-  const enabled=$("discordEvents").checked, url=$("discordWebhook").value.trim();
-  if(enabled&&!validDiscordWebhook(url)){ $("discordStatus").textContent="Enter a valid Discord webhook URL (discord.com/api/webhooks/…)."; return false; }
-  // Start from the events already published, so switching this on does not post all of them.
-  if(enabled&&!discordPrefs.enabled)discordPrefs.sentIds=networkEvents.length?networkEvents.map(e=>String(e.id)):null;
-  discordPrefs={...discordPrefs,enabled,url};write(DISCORD_PREF_KEY,discordPrefs);$("discordStatus").textContent=enabled?"Discord event updates enabled. URL is stored locally.":"Webhook saved but disabled.";return true;
-}
-async function postDiscord(payload) {
-  if(!validDiscordWebhook(discordPrefs.url))throw new Error("Invalid Discord webhook URL.");
-  const response=await fetch(discordPrefs.url,{method:"POST",headers:{"Content-Type":"application/json"},body:JSON.stringify(payload)});
-  if(!response.ok)throw new Error("Discord webhook returned HTTP "+response.status);
-}
-async function notifyDiscordNewEvents(events) {
-  if(!discordPrefs.enabled||!validDiscordWebhook(discordPrefs.url))return;
-  if(!discordPrefs.sentIds){discordPrefs.sentIds=events.map(e=>String(e.id));write(DISCORD_PREF_KEY,discordPrefs);return;}
-  const sent=new Set(discordPrefs.sentIds);
-  const fresh=events.filter(e=>e.id!=null&&!sent.has(String(e.id))&&new Date(e.start_time).getTime()>Date.now());
-  if(!fresh.length)return;
-  // Keep webhook posts bounded; only newly seen events, max 5 per refresh.
-  for(const event of fresh.slice(0,5)) {
-    try { await postDiscord({embeds:[{title:String(event.name||"VATSIM event").slice(0,256),description:String(event.short_description||"New VATSIM event published.").replace(/<[^>]*>/g," ").slice(0,1500),url:(()=>{try{const u=new URL(event.link||"");return u.protocol==="https:"&&(u.hostname==="my.vatsim.net"||u.hostname==="vatsim.net")?u.href:"https://my.vatsim.net/events";}catch{return "https://my.vatsim.net/events";}})(),color:5814783,fields:[{name:"Starts (UTC)",value:eventDate(event.start_time),inline:true},{name:"Airports",value:(event.airports||[]).map(a=>a.icao).filter(Boolean).join(", ").slice(0,200)||"Not specified",inline:true}],footer:{text:"Flight EFB · VATSIM event feed"}}]});sent.add(String(event.id)); }
-    catch(error){$("discordStatus").textContent="Webhook delivery failed: "+error.message;break;}
-  }
-  discordPrefs.sentIds=[...sent].slice(-500);write(DISCORD_PREF_KEY,discordPrefs);
-}
-$("discordEvents").checked=!!discordPrefs.enabled;$("discordWebhook").value=discordPrefs.url||"";
-$("saveDiscord").onclick=()=>{if(saveDiscordSettings())toast("Discord webhook settings saved.");};
-$("testDiscord").onclick=async()=>{if(!saveDiscordSettings())return;try{await postDiscord({content:"Flight EFB Discord webhook test — event updates are configured."});$("discordStatus").textContent="Test message sent successfully.";toast("Discord test message sent.");}catch(error){$("discordStatus").textContent="Webhook test failed: "+error.message;}};
 // Airport ICAO autocomplete and hands-free lookup UX.
 initAirportSearch();
+initFeed(api);
+initEvents(api);
+initAtcAhead();
+initDescent();
+initDiversion(api, (page, icao) => openAirport(show, page, icao));
+initSun();
+initDebrief(logFlight);
 initTaxi();
-initAtcCallouts(api);
+initAtcCallouts();
 initCockpit();
 initGameLink({
   check({ key, on } = {}) { if (typeof key !== "string" || key.length > 200) return; if (on) db.checks[key] = true; else delete db.checks[key]; save(); renderChecks(); },
@@ -1076,6 +890,3 @@ fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSim
 initSearch(show);
 startTablet({ open: show, home: () => show(null), volume: value => { qualityNotify.volume = value; write(QUALITY_NOTIFY_KEY, qualityNotify); } });
 show(location.hash.slice(1));
-if (discordPrefs.enabled) loadEvents();
-setInterval(() => { if (discordPrefs.enabled) loadEvents(); }, 15 * 60000);
-

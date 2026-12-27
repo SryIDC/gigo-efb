@@ -80,6 +80,7 @@ export function parseOfp(data) {
     },
     limits: { takeoff: number(weights.max_tow), landing: number(weights.max_ldw), zeroFuel: number(weights.max_zfw) },
     departs: toDate(times.sched_out || times.est_out),
+    takesOff: toDate(times.est_off || times.sched_off),
     arrives: toDate(times.sched_in || times.est_in),
     enrouteSec: toSeconds(times.est_time_enroute),
     blockSec: toSeconds(times.est_block || times.sched_block),
@@ -88,7 +89,7 @@ export function parseOfp(data) {
     metar: { origin: text(data.origin.metar || weather.orig_metar), destination: text(data.destination.metar || weather.dest_metar) },
     fixes: fixes.map(f => ({
       ident: text(f.ident), airway: text(f.via_airway), altitudeFt: number(f.altitude_feet),
-      distanceNm: number(f.distance), elapsedSec: toSeconds(f.time_total), fuelOnBoard: number(f.fuel_plan_onboard),
+      distanceNm: number(f.distance), elapsedSec: toSeconds(f.time_total), fuelOnBoard: number(f.fuel_plan_onboard), stage: text(f.stage), windDir: number(f.wind_dir), windKt: number(f.wind_spd), groundSpeedKt: number(f.groundspeed),
       lat: number(f.pos_lat), lon: number(f.pos_long)
     }))
   };

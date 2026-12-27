@@ -4,7 +4,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { execFileSync } = require("node:child_process");
 
-const required = ["index.html", "app.css", "js/app.js", "js/metar.js", "js/ofp.js", "lib/upstream.mjs", "vendor/maplibre-gl.js", "vendor/supabase.js", "radar.html", "electron/sim.cjs", "auth.html", "auth.js", "auth-config.js", "account-settings.html", "account-settings.js", "electron/main.cjs", "electron/preload.cjs"];
+const required = ["index.html", "app.css", "js/app.js", "js/metar.js", "js/ofp.js", "lib/upstream.mjs", "vendor/maplibre-gl.js", "vendor/supabase.js", "electron/sim.cjs", "auth.html", "auth.js", "auth-config.js", "account-settings.html", "account-settings.js", "electron/main.cjs", "electron/preload.cjs"];
 const missing = required.filter(file => !fs.existsSync(file));
 if (missing.length) throw new Error("Missing required app files: " + missing.join(", "));
 
@@ -21,7 +21,7 @@ for (const file of scripts) {
   execFileSync(process.execPath, ["--check", file], { stdio: "inherit" });
 }
 // Check inline JavaScript embedded in app HTML pages too (these scripts are otherwise missed by file walking).
-for (const htmlFile of ["index.html", "radar.html", "auth.html", "account-settings.html"]) {
+for (const htmlFile of ["index.html", "auth.html", "account-settings.html"]) {
   const html = fs.readFileSync(htmlFile, "utf8");
   const scriptTag = /<script\b([^>]*)>([\s\S]*?)<\/script>/gi;
   // Structural validation: navigation targets, duplicate IDs and local asset references.

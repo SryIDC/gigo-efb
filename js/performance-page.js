@@ -1,18 +1,19 @@
 // The Performance app: imports a SimBrief plan, fills in the takeoff and landing forms and shows the results.
 import { $, h, nf, stat, toast } from "./ui.js";
+import { loadRunways, runwayEnds, runwayEnd } from "./runways.js";
 import { planInputs, metarInputs, takeoffPerformance, landingPerformance } from "./performance.js";
 
 const M_PER_FT = 0.3048, known = Number.isFinite;
 const FIELDS = { Mass: "mass", Length: "lengthFt", Elevation: "elevationFt", Temperature: "temperatureC", Qnh: "qnh", Headwind: "headwindKt" };
 const PHASES = { to: "takeoff", ld: "landing" };
-let ofp = null, live = {}, calculated = () => {};
+let ofp = null, live = {}, fields = {}, calculated = () => {};
 
 const unit = (value, name) => (known(value) ? `${nf(value)} ${name}` : "—");
 const distance = feet => (known(feet) ? `${nf(feet * M_PER_FT)} m / ${nf(feet)} ft` : "—");
 const signed = (value, name) => (known(value) ? `${value > 0 ? "+" : ""}${nf(value)} ${name}` : "—");
 
 function fill(prefix, ident) {
-  const values = ofp ? planInputs(ofp, PHASES[prefix], ident) : { surface: "dry" };
+  const values = ofp ? planInputs(ofp, PHASES[prefix], ident, fields[prefix]) : { surface: "dry" };
   for (const [id, key] of Object.entries(FIELDS)) {
     const value = key === "lengthFt" && known(values[key]) ? Math.round(values[key] * M_PER_FT) : values[key];
     $(prefix + id).value = value ?? "";
@@ -21,13 +22,13 @@ function fill(prefix, ident) {
   return values.runway;
 }
 function fillRunways(prefix) {
-  const names = (ofp?.performance?.[PHASES[prefix]]?.runways || []).map(r => r.ident), planned = fill(prefix);
+  const names = (ofp?.performance?.[PHASES[prefix]]?.runways || runwayEnds(fields[prefix])).map(r => r.ident), planned = fill(prefix);
   if (planned && !names.includes(planned)) names.unshift(planned);
   $(`${prefix}Runway`).replaceChildren(...(names.length ? names.map(name => h("option", { value: name }, name === planned ? `${name} (planned)` : name)) : [h("option", { value: "" }, "—")]));
   $(`${prefix}Runway`).value = planned || "";
 }
 const analysed = (prefix, ident) => ofp?.performance?.[PHASES[prefix]]?.runways.find(r => r.ident === ident);
-const liveFor = prefix => { const ident = $(`${prefix}Runway`).value; return live[prefix] ? metarInputs(live[prefix], ident, analysed(prefix, ident)?.courseTrue) : null; };
+const liveFor = prefix => { const ident = $(`${prefix}Runway`).value; return live[prefix] ? metarInputs(live[prefix], ident, analysed(prefix, ident)?.courseTrue ?? runwayEnd(fields[prefix], ident)?.heading) : null; };
 /** Puts the live report into the weather fields. Mass and runway fields stay as they are. */
 function fillLive(prefix) {
   const weather = liveFor(prefix);
@@ -36,7 +37,7 @@ function fillLive(prefix) {
 }
 /** Another runway changes its length, elevation and wind, not the mass or the rest of the weather. */
 function changeRunway(prefix, ident) {
-  const values = planInputs(ofp, PHASES[prefix], ident), wind = live[prefix] ? liveFor(prefix) : values;
+  const values = planInputs(ofp, PHASES[prefix], ident, fields[prefix]), wind = live[prefix] ? liveFor(prefix) : values;
   $(`${prefix}Length`).value = known(values.lengthFt) ? Math.round(values.lengthFt * M_PER_FT) : "";
   $(`${prefix}Elevation`).value = values.elevationFt ?? "";
   $(`${prefix}Headwind`).value = wind.headwindKt ?? "";
@@ -88,7 +89,13 @@ function calculate() {
 /** Called whenever the flight changes. The same plan again leaves edited inputs alone. */
 export function showPerformance(plan) {
   if (plan === ofp) return;
-  ofp = plan; live = {};
+  ofp = plan; live = {}; fields = {};
+  // Without SimBrief's analysis, runway lengths and headings come from the runway data.
+  if (plan) loadRunways().then(data => {
+    if (ofp !== plan) return;
+    fields = { to: data[plan.origin.icao], ld: data[plan.destination.icao] };
+    for (const prefix in PHASES) if (!plan.performance?.[PHASES[prefix]] && !live[prefix]) { const shown = $(`${prefix}Out`).childElementCount > 0; fillRunways(prefix); if (shown) calculate(); }
+  }, () => {});
   const select = $("perfAircraft");
   if (ofp?.aircraft && ![...select.options].some(o => o.value === ofp.aircraft)) select.append(h("option", { value: ofp.aircraft }, ofp.aircraft));
   select.value = ofp?.aircraft || "";

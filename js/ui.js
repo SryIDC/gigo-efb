@@ -9,6 +9,8 @@ export function h(tag, props = {}, ...children) {
   node.append(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
   return node;
 }
+/** Replaces what is in a node, leaving out empty parts, which replaceChildren would print as "null". */
+export const fill = (node, ...children) => node.replaceChildren(...children.flat().filter(c => c !== null && c !== undefined && c !== false));
 export const nf = n => (n === null || n === undefined || Number.isNaN(n) ? "—" : Math.round(n).toLocaleString("en-US"));
 export const heading = degrees => `${Math.round((degrees + 360) % 360) % 360}°`;
 export const stat = (label, value) => h("div", { className: "stat" }, h("small", {}, label), h("b", {}, String(value || "—")));

@@ -1,6 +1,7 @@
 // Tells the pilot which controller's airspace has just been entered, on screen and by voice.
 import { $, read, write, notify, say } from "./ui.js";
 import { share, gameConnected, onGameChange } from "./game-link.js";
+import { feed } from "./vatsim-feed.js";
 import { parseVatspy, createAtcZones, createZoneWatcher, sayFrequency } from "./atc-zones.js";
 
 const KEY = "flightdeck.atc.callouts.v1";
@@ -9,13 +10,13 @@ const APPROACH = "https://raw.githubusercontent.com/vatsimnetwork/simaware-traco
 const FEED_MS = 45000, CHECK_MS = 5000;
 const options = { screen: false, voice: false, ...read(KEY, {}) };
 const watcher = createZoneWatcher();
-let api = null, zones = null, loading = null, controllers = [], feedAt = 0, checkAt = 0, busy = false;
+let zones = null, loading = null, controllers = [], checkAt = 0, busy = false;
 
 const enabled = () => options.screen || options.voice || gameConnected(); // the tablet in the game shows it too
 const show = text => { $("atcNow").textContent = text; $("atcStatus").textContent = text; };
 
 /** Boundaries change every few weeks, so the browser's own cache is used between flights. */
-function loadZones() {
+export function loadZones() {
   loading ??= (async () => {
     const get = async file => { const r = await fetch(SPY + file, { cache: "force-cache" }); if (!r.ok) throw new Error(`HTTP ${r.status}`); return r; };
     const [names, shapes] = await Promise.all([get("VATSpy.dat").then(r => r.text()), get("Boundaries.geojson").then(r => r.json())]);
@@ -26,6 +27,7 @@ function loadZones() {
       return areas.get(prefix);
     };
     zones = createAtcZones({ vatspy: parseVatspy(names), boundaries: shapes, approach });
+    return zones;
   })().catch(error => { loading = null; throw error; });
   return loading;
 }
@@ -36,16 +38,12 @@ function announce(station) {
 }
 /** Called with every simulator sample. */
 export async function setAtcPosition(d) {
-  if (!d) { controllers = []; feedAt = 0; watcher.reset(); if (enabled()) show("Connect the simulator to see who controls your airspace."); return; }
+  if (!d) { controllers = []; watcher.reset(); if (enabled()) show("Connect the simulator to see who controls your airspace."); return; }
   if (!enabled() || busy || Date.now() - checkAt < CHECK_MS || (Math.abs(d.latitude) < 0.01 && Math.abs(d.longitude) < 0.01)) return;
   busy = true; checkAt = Date.now();
   try {
     await loadZones();
-    if (Date.now() - feedAt > FEED_MS) {
-      const feed = await api("vatsim", { feed: "data" });
-      if (feed.status !== 200) throw new Error("VATSIM data unavailable");
-      controllers = feed.body.controllers || []; feedAt = Date.now();
-    }
+    controllers = (await feed("data", FEED_MS)).controllers || [];
     const list = await zones.at({ ...d, at: [d.longitude, d.latitude] }, controllers);
     share("controller", list[0] ? { name: list[0].name, frequency: list[0].frequency } : null);
     const news = watcher.update(list[0] || null);
@@ -55,8 +53,7 @@ export async function setAtcPosition(d) {
   finally { busy = false; }
 }
 
-export function initAtcCallouts(request) {
-  api = request;
+export function initAtcCallouts() {
   const refresh = () => { $("atcNowRow").hidden = !enabled(); if (!enabled()) $("atcStatus").textContent = "Off."; };
   for (const [id, key] of [["atcScreen", "screen"], ["atcVoice", "voice"]]) {
     $(id).checked = options[key];

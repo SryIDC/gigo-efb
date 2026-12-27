@@ -370,7 +370,7 @@ export function showSim(status) {
 }
 
 // ---------- settings app ----------
-const PANES = { Appearance: ["#3b93ff", GLYPH.sun], "Your data": ["#8e959e", GLYPH.frame], "Event notifications": ["#e0453c", GLYPH.bell], "Controller zones": ["#1c9c5b", GLYPH.tower], "Flight quality notifications": ["#f08a24", GLYPH.sound], "App version": ["#5d6670", GLYPH.gear], Integrations: ["#12a5b2", GLYPH.wifi], "VATSIM account events": ["#6a4fe0", GLYPH.chat] };
+const PANES = { Appearance: ["#3b93ff", GLYPH.sun], "Your data": ["#8e959e", GLYPH.frame], "Event notifications": ["#e0453c", GLYPH.bell], "Controller zones": ["#1c9c5b", GLYPH.tower], "Flight quality notifications": ["#f08a24", GLYPH.sound], "App version": ["#5d6670", GLYPH.gear], Integrations: ["#12a5b2", GLYPH.wifi] };
 /** Splits the Settings page into a list and one open pane, as settings are on a tablet. */
 function buildSettings() {
   const page = $("page-settings"), cards = [...page.querySelectorAll(":scope > article")];

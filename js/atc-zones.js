@@ -93,13 +93,16 @@ export function createAtcZones({ vatspy, boundaries, approach = () => null }) {
     return { name: `${placeName(airport.name)} ${ROLE[suffix] || { [DEL]: "Delivery", [GND]: "Ground", [TWR]: "Tower" }[facility] || ""}`.trim(),
       covers: facility === TWR ? d => low(d) && distanceM(airport.at, d.at) < 10 * NM : d => d.onGround && distanceM(airport.at, d.at) < 4 * NM };
   }
+  // Working out a station means searching thousands of names, and the answer never changes.
+  const stations = new Map();
+  const known = c => { const key = `${c.callsign}|${c.facility}`; if (!stations.has(key)) stations.set(key, station(c)); return stations.get(key); };
   /** Everyone covering this position, the one to talk to first. */
   async function at(d, controllers) {
     const found = [];
     for (const c of controllers) {
       // 199.998 is what a controller shows before opening a position.
       if (!(c.facility >= FSS) || Number(c.frequency) >= 137 || /_(ATIS|OBS|SUP|MNR)$/i.test(c.callsign)) continue;
-      const s = await station(c);
+      const s = await known(c);
       if (s?.covers(d)) found.push({ callsign: c.callsign, facility: c.facility, frequency: Number(c.frequency).toFixed(3), name: s.name });
     }
     // Parked: delivery. Moving on the ground: ground. In the air: tower near the runway, then approach, then centre.

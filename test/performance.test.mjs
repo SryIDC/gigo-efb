@@ -90,3 +90,9 @@ test("performance: atmosphere and runway names", () => {
   assert.equal(findRunway(list, "RW13").ident, "13"); assert.equal(findRunway(list, "31").ident, "31L");
   assert.equal(findRunway(list, "04"), null); assert.equal(findRunway(list, "4R").ident, "04R"); assert.equal(findRunway(list, "31R"), null);
 });
+test("performance: without runway analysis, length and wind come from the runway data", async () => {
+  const { loadRunways } = await import("../js/runways.js"), field = (await loadRunways()).LKPR;
+  const input = planInputs(parseOfp({ ...data, tlr: undefined }), "takeoff", "06", field);
+  assert.equal(input.lengthFt, 12189); assert.equal(input.headwindKt, 10);
+  assert.equal(planInputs(ofp, "takeoff", "06", field).lengthFt, 12188); // SimBrief's own figure comes first
+});

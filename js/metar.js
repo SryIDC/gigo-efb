@@ -1,12 +1,28 @@
 // Decodes the main groups of a raw METAR. Unknown values are null, never guessed.
 const num = s => Number(s.replace("M", "-"));
 
-/** Head or tail and crosswind on a runway, from its number. METAR winds are true and runway numbers magnetic, so this is approximate. */
-export function runwayWind(raw, runway) {
-  const wind = /\b(\d{3})(\d{2,3})(?:G(\d{2,3}))?(KT|MPS)\b/.exec(raw || ""), number = /^(\d{1,2})[LRC]?$/.exec(runway || "");
-  if (!wind || !number) return null;
-  const angle = (wind[1] - number[1] * 10) * Math.PI / 180, speed = Number(wind[3] || wind[2]) * (wind[4] === "MPS" ? 1.94384 : 1), along = Math.round(speed * Math.cos(angle)), cross = Math.round(speed * Math.sin(angle));
-  return { along, cross, text: `${Math.abs(along)} kt ${along < 0 ? "tail" : "head"}, ${Math.abs(cross)} kt cross${cross ? ` from the ${cross > 0 ? "right" : "left"}` : ""}` };
+/**
+ * The wind on a runway with this true course. headKt is negative for a tailwind, crossKt positive
+ * from the right. Gusts count as tailwind and crosswind but never as headwind, and a variable wind
+ * counts as all tailwind and all crosswind. Null when the report has no wind.
+ */
+export function windOn(raw, course) {
+  const wind = /\b(\d{3}|VRB)P?(\d{2,3})(?:GP?(\d{2,3}))?(KT|MPS|KMH)\b/.exec(String(raw || "").toUpperCase());
+  if (!wind || !Number.isFinite(course)) return null;
+  const factor = { KT: 1, MPS: 1.94384, KMH: 0.539957 }[wind[4]], steady = wind[2] * factor, gust = (wind[3] || wind[2]) * factor, speedKt = Math.round(gust);
+  if (!speedKt) return { headKt: 0, crossKt: 0, speedKt, variable: false };
+  if (wind[1] === "VRB") return { headKt: -Math.ceil(gust), crossKt: Math.ceil(gust), speedKt, variable: true };
+  const angle = (wind[1] - course) * Math.PI / 180, along = Math.cos(angle);
+  return { headKt: Math.round(along * (along < 0 ? gust : steady)) + 0, crossKt: Math.round(Math.sin(angle) * gust) + 0, speedKt, variable: false };
+}
+export function windText({ headKt, crossKt, variable }) {
+  if (variable) return `Variable, up to ${crossKt} kt any way`;
+  return `${Math.abs(headKt)} kt ${headKt < 0 ? "tail" : "head"}, ${Math.abs(crossKt)} kt cross${crossKt ? ` from the ${crossKt > 0 ? "right" : "left"}` : ""}`;
+}
+/** The same from a runway's name. Runway numbers are magnetic, so this is approximate unless the true course is given. */
+export function runwayWind(raw, runway, course = null) {
+  const number = /^(\d{1,2})[LRC]?$/.exec(runway || ""), wind = number && windOn(raw, course ?? number[1] * 10);
+  return wind && !wind.variable ? { along: wind.headKt, cross: wind.crossKt, text: windText(wind) } : null;
 }
 export function decodeMetar(raw) {
   // Trend and remark sections describe other times, so they are cut off first.

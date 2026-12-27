@@ -1,7 +1,7 @@
 // Search on the home screen: apps, airports and what you can open for them.
 import { $, h, loadAirports } from "./ui.js";
 import { APPS } from "./apps.js";
-const WORDS = { overview: "briefing dispatch ofp", flight: "simbrief plan route", taxi: "airport moving map taxi ground stand gate", charts: "navigraph plates", weather: "metar taf wind", radar: "traffic vatsim live radar", checklists: "check", vpilot: "messages vpilot atc text", intelligence: "instruments pfd attitude navigation display", monitor: "landing takeoff touchdown", aircraft: "fuel weight payload load", performance: "v speeds", radio: "scratchpad notes clearance", events: "vatsim", logbook: "flights", gsx: "ground services gsx pushback", launchpad: "start msfs programs", sim: "simconnect in-game tablet", account: "profile sign out", settings: "preferences wallpaper voice" };
+const WORDS = { atcahead: "controllers handoff frequencies bookings atis arrivals", descent: "top of descent tod vnav profile", divert: "alternate nearest airport emergency", sun: "sunrise sunset night daylight glare", debrief: "recorder flight data stabilised approach track", calculator: "e6b convert units holding mach wind density altitude cold ", overview: "briefing dispatch ofp", flight: "simbrief plan route", taxi: "airport moving map taxi ground stand gate", charts: "navigraph plates", weather: "metar taf wind", radar: "traffic vatsim live radar", checklists: "check", vpilot: "messages vpilot atc text", intelligence: "instruments pfd attitude navigation display", monitor: "landing takeoff touchdown", aircraft: "fuel weight payload load", performance: "v speeds", radio: "scratchpad notes clearance", events: "vatsim", logbook: "flights", gsx: "ground services gsx pushback", launchpad: "start msfs programs", sim: "simconnect in-game tablet", account: "profile sign out", settings: "preferences wallpaper voice" };
 let airports = null, picked = 0, results = [];
 
 function find(text) {
@@ -16,10 +16,15 @@ function find(text) {
   }
   return out.slice(0, 8);
 }
+/** Opens the Weather or Airport Map app at an airport. */
+export function openAirport(open, page, icao) {
+  open(page); const field = $(page === "weather" ? "wxIcao" : "taxiAirport"); field.value = icao;
+  if (page === "weather") $("wxForm").requestSubmit(); else field.dispatchEvent(new Event("change"));
+}
 export function initSearch(open) {
   const input = $("spotlightInput"), list = $("spotlightList"), box = $("spotlight");
   const close = () => { box.hidden = true; input.value = ""; list.replaceChildren(); };
-  const go = r => { if (!r) return; close(); open(r.page); if (r.icao) { const field = $(r.page === "weather" ? "wxIcao" : "taxiAirport"); field.value = r.icao; if (r.page === "weather") $("wxForm").requestSubmit(); else field.dispatchEvent(new Event("change")); } };
+  const go = r => { if (!r) return; close(); if (r.icao) openAirport(open, r.page, r.icao); else open(r.page); };
   const draw = () => {
     results = find(input.value); picked = Math.min(picked, Math.max(0, results.length - 1));
     list.replaceChildren(...results.map((r, i) => { const icon = h("span", { className: "app-icon" }); icon.innerHTML = r.app.icon(); return h("button", { type: "button", className: i === picked ? "on" : "", onclick: () => go(r) }, icon, h("span", {}, h("b", {}, r.title), r.text ? h("small", {}, r.text) : null)); }));

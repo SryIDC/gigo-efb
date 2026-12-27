@@ -26,7 +26,6 @@
     },
     "files": [
       "index.html",
-      "modules.html",
       "auth.html",
       "auth.js",
       "auth-config.js",
@@ -39,8 +38,7 @@
       "vendor/**/*",
       "electron/**/*",
       "ingame/package/**/*",
-      "package.json",
-      "radar.html"
+      "package.json"
     ],
     "win": {
       "target": [
