@@ -12,6 +12,7 @@ import { initVpilot, showVpilot, markMessagesRead } from "./vpilot.js";
 import { initCockpit, showCockpit, setCockpitRoute, setCockpitAircraft, renderLoad } from "./cockpit.js";
 import { initGameLink, showGameLink, share } from "./game-link.js";
 import { initSearch } from "./search.js";
+import { initPerformance, showPerformance } from "./performance-page.js";
 
 // The tablet moves the pages into its app windows, so it comes before anything that uses them.
 buildTablet();
@@ -101,7 +102,7 @@ function renderFlight() {
     $("hero").replaceChildren(...hero);
     $("routeMap").replaceChildren(empty("Import a SimBrief OFP to display the planned route."));
     $("chartMap").replaceChildren(empty("Import a SimBrief OFP to display flight route context."));
-    renderOfp(); renderPerfAircraft(); renderReadiness(); matchChecklist(); setPlannedRoute([]);
+    renderOfp(); showPerformance(null); renderReadiness(); matchChecklist(); setPlannedRoute([]);
     return;
   }
   const side = (code, name) => h("div", {}, h("div", { className: "code" }, code || "––––"), h("div", { className: "muted" }, name || ""));
@@ -125,7 +126,7 @@ function renderFlight() {
   $("hero").replaceChildren(...hero);
   $("routeMap").replaceChildren(routeMap());
   $("chartMap").replaceChildren(routeMap());
-  renderOfp(); renderPerfAircraft(); renderReadiness(); matchChecklist(); setPlannedRoute(plannedPoints());
+  renderOfp(); showPerformance(ofp); renderReadiness(); matchChecklist(); setPlannedRoute(plannedPoints());
 }
 function plannedPoints() {
   return (ofp ? [{ ...ofp.origin, ident: ofp.origin.icao }, ...ofp.fixes, { ...ofp.destination, ident: ofp.destination.icao }] : [])
@@ -214,7 +215,6 @@ function clearOfp() {
 }
 function useOfp(data) {
   ofp = parseOfp(data); rawOfp = data;
-  if (PERF_AIRCRAFT.has(ofp.aircraft)) $("perfAircraft").value = ofp.aircraft;
 }
 function importOfp(data) {
   const next = parseOfp(data);
@@ -239,19 +239,25 @@ async function api(name, params) {
   return { status: res.status, body: await res.json() };
 }
 
-$("sbForm").onsubmit = async event => {
-  event.preventDefault();
-  const id = $("sbId").value.trim(), status = $("sbStatus"), button = $("sbImport");
-  status.classList.remove("error");
-  if (!id) { status.textContent = "Enter your SimBrief Pilot ID first."; status.classList.add("error"); return; }
+/** Fetches and imports the pilot's latest plan. Used by Flight Plan and Performance; throws a message to show. */
+async function fetchOfp(id) {
+  if (!id) throw new Error("Enter your SimBrief Pilot ID first.");
   const isPilotId = /^\d{1,7}$/.test(id);
   write(isPilotId ? KEYS.pilot : KEYS.user, id);
   write(isPilotId ? KEYS.user : KEYS.pilot, "");
+  $("sbId").value = $("perfSbId").value = id;
+  const result = await api("simbrief", isPilotId ? { userid: id } : { username: id });
+  if (result.status !== 200) throw new Error(result.body.error || `Request failed (${result.status})`);
+  importOfp(result.body);
+  return ofp;
+}
+$("sbForm").onsubmit = async event => {
+  event.preventDefault();
+  const status = $("sbStatus"), button = $("sbImport");
+  status.classList.remove("error");
   button.disabled = true; status.textContent = "Fetching your latest OFP…";
   try {
-    const result = await api("simbrief", isPilotId ? { userid: id } : { username: id });
-    if (result.status !== 200) throw new Error(result.body.error || `Request failed (${result.status})`);
-    importOfp(result.body);
+    await fetchOfp($("sbId").value.trim());
     status.textContent = `Imported ${ofp.origin.icao} to ${ofp.destination.icao}.`;
     toast("SimBrief OFP imported");
   } catch (error) {
@@ -572,65 +578,8 @@ $("resetChecks").onclick = () => {
 };
 $("exportChecks").onclick = () => download("flightdeck-checklist.json", { custom: db.custom, checks: db.checks });
 
-// ---------- aircraft-specific performance ----------
-const PERF_AIRCRAFT = new Map([["A148","Antonov An-148"],["A225","Antonov An-225"],["BCS1","Airbus A220-100"],["BCS3","Airbus A220-300"],["A306","Airbus A300B4-600"],["A3ST","Airbus A300F4-608ST"],["A30B","Airbus A300B4-200"],["A30F","Airbus A300F4-600R"],["A310","Airbus A310-304"],["A318","Airbus A318-100"],["A319","Airbus A319-100"],["A320","Airbus A320-200"],["A20N","Airbus A320-200N"],["A321","Airbus A321-200"],["A21N","Airbus A321-200N"],["A332","Airbus A330-200"],["A333","Airbus A330-300"],["A338","Airbus A330-800"],["AT72","ATR 72-201"],["AT73","ATR 72-211"],["AT75","ATR 72-500"],["AT76","ATR 72-600"],["B190","Beechcraft 1900D"],["B350","King Air 350"],["B461","BAe 146-100"],["B462","BAe 146-200"],["B463","BAe 146-300"],["B703","Boeing 707-320C"],["B712","Boeing 717-200"],["B721","Boeing 727-100"],["B722","Boeing 727-200"],["R722","Boeing 727-200 Super 27"],["B732","Boeing 737-200"],["B733","Boeing 737-300"],["B734","Boeing 737-400"],["B735","Boeing 737-500"],["B736","Boeing 737-600"],["B737","Boeing 737-700"],["BBJ1","Boeing 737 BBJ"],["B37M","Boeing 737 MAX 7"],["B738","Boeing 737-800"],["BBJ2","Boeing 737 BBJ2"],["B38M","Boeing 737 MAX 8"],["B739","Boeing 737-900"],["BBJ3","Boeing 737 BBJ3"],["B39M","Boeing 737 MAX 9"],["B741","Boeing 747-100B"],["B742","Boeing 747-200B"],["B744","Boeing 747-400"],["B74F","Boeing 747-400F"],["B748","Boeing 747-8"],["B48F","Boeing 747-8F"],["B752","Boeing 757-200"],["B75F","Boeing 757-200PF"],["B753","Boeing 757-300"],["B762","Boeing 767-200ER"],["B763","Boeing 767-300ER"],["B764","Boeing 767-400ER"],["B772","Boeing 777-200ER"],["B77F","Boeing 777-F"],["B77L","Boeing 777-200LR"],["B77W","Boeing 777-300ER"],["B788","Boeing 787-8"],["B789","Boeing 787-9"],["B78X","Boeing 787-10"],["BE9L","King Air C90B"],["BE20","King Air 200"],["BE24","Beechcraft C24R"],["BE36","Beechcraft Bonanza A36"],["BT36","Beechcraft Bonanza A36TC"]]);
-const PERF_PROFILE_STATUS = new Map(); // Only add profiles after source review and validation.
-function renderPerfAircraft() {
-  const code = $("perfAircraft").value;
-  const label = PERF_AIRCRAFT.get(code);
-  $("perfAircraftInfo").replaceChildren(label ? stat("Selected aircraft", label) : stat("Aircraft", "Select a type"));
-  const profile = PERF_PROFILE_STATUS.get(code);
-  $("perfDataState").textContent = profile?.validated ? "Validated profile" : "No validated data";
-  $("perfDataState").className = `chip${profile?.validated ? " ok" : " warn"}`;
-  $("perfOut").replaceChildren();
-  renderSimBriefPerformance();
-}
-function renderSimBriefPerformance() {
-  const imported = ofp?.performance;
-  const out = $("perfOut");
-  if (!out) return;
-  if (!imported) {
-    out.replaceChildren(stat("SimBrief runway analysis", "Not present in imported OFP"), stat("Status", "Generate a plan with Runway Analysis enabled for a supported aircraft."));
-    return;
-  }
-  const cards = [stat("Performance source", imported.source), stat("SimBrief aircraft", ofp.aircraft || "—"), stat("Departure runway", imported.takeoff?.runway || imported.runway || ofp.origin.runway || "—")];
-  const t = imported.takeoff;
-  if (t) {
-    if (Number.isFinite(t.v1)) cards.push(stat("V1", `${nf(t.v1)} kt`));
-    if (Number.isFinite(t.vr)) cards.push(stat("VR", `${nf(t.vr)} kt`));
-    if (Number.isFinite(t.v2)) cards.push(stat("V2", `${nf(t.v2)} kt`));
-    if (t.flap) cards.push(stat("Takeoff flap", t.flap));
-    if (t.thrust) cards.push(stat("Thrust setting", t.thrust));
-    if (Number.isFinite(t.flexC)) cards.push(stat("FLEX / assumed temp", `${nf(t.flexC)} °C`));
-    if (Number.isFinite(t.takeoffDistanceFt)) cards.push(stat("Takeoff distance (OFP)", `${nf(t.takeoffDistanceFt)} ft`));
-    if (Number.isFinite(t.obstacleDistanceFt)) cards.push(stat("Obstacle distance (OFP)", `${nf(t.obstacleDistanceFt)} ft`));
-  }
-  const l = imported.landing;
-  if (Number.isFinite(l.vrefDryKt)) cards.push(stat("Landing VREF dry", `${nf(l.vrefDryKt)} kt`));
-  if (Number.isFinite(l.vrefWetKt)) cards.push(stat("Landing VREF wet", `${nf(l.vrefWetKt)} kt`));
-  if (Number.isFinite(l.dryFactoredDistanceFt)) cards.push(stat("Landing factored distance dry", `${nf(l.dryFactoredDistanceFt)} ft`));
-  if (Number.isFinite(l.wetFactoredDistanceFt)) cards.push(stat("Landing factored distance wet", `${nf(l.wetFactoredDistanceFt)} ft`));
-  cards.push(stat("Data note", "Imported SimBrief output; not recalculated or certified."));
-  out.replaceChildren(...cards);
-}
-$("perfAircraft").addEventListener("change", renderPerfAircraft);
-$("calc").onclick = () => {
-  const code = $("perfAircraft").value;
-  const profile = PERF_PROFILE_STATUS.get(code);
-  const mass = Number($("mass").value), runway = Number($("rwy").value);
-  if (!code) return toast("Select an aircraft type first.");
-  if (!(mass > 0 && runway > 0)) return toast("Enter a valid mass and runway length.");
-  if (!profile?.validated || !profile?.takeoffModel) {
-    $("perfOut").replaceChildren(stat("Result", "Unavailable — no validated performance profile for this aircraft."), stat("Next step", "Import matching aircraft performance data or add a reviewed AFM/POH profile."));
-    return;
-  }
-  // Calculation models must be aircraft-specific and validated before registration.
-  const result = profile.takeoffModel({ massKg: mass, runwayM: runway, elevationFt: Number($("elev").value), oatC: Number($("temp").value), headwindKt: Number($("head").value), surface: $("surface").value });
-  if (!result || !Number.isFinite(result.requiredDistanceM)) return toast("The aircraft performance model returned invalid data.");
-  $("perfOut").replaceChildren(stat("Required distance", `${nf(result.requiredDistanceM)} m`), stat("Runway", `${nf(runway)} m`), stat("Margin", `${nf(runway - result.requiredDistanceM)} m`));
-  ready.auto("perf");
-};
-renderPerfAircraft();
+// ---------- performance ----------
+initPerformance({ importPlan: fetchOfp, calculated: () => ready.auto("perf") });
 
 // ---------- ATC scratchpad and logbook ----------
 const SCRATCH_KEY = "flightdeck.atc.scratchpad.pages.v1";
@@ -1035,7 +984,7 @@ function notifyQuality(phase,result){
 renderQualityNotifySettings();
 // ---------- start ----------
 for (const input of document.querySelectorAll("input.icao")) input.addEventListener("input", () => (input.value = input.value.toUpperCase()));
-$("sbId").value = readText(KEYS.pilot) || readText(KEYS.user);
+$("sbId").value = $("perfSbId").value = readText(KEYS.pilot) || readText(KEYS.user);
 $("staticId").value = readText(KEYS.static);
 // Do not restore previous-session flight plans. The app starts blank every launch;
 // users must explicitly import a fresh SimBrief OFP or perform an airport lookup.

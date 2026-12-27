@@ -1,4 +1,6 @@
 // Turns a SimBrief OFP (json=v2, or the older json=1 layout) into one flat shape.
+import { findRunway } from "./performance.js";
+
 const first = v => (Array.isArray(v) ? v[0] : v) || {};
 const list = v => (Array.isArray(v) ? v : v ? [v] : []);
 const text = v => (typeof v === "string" || typeof v === "number" ? String(v).trim() : "");
@@ -19,40 +21,36 @@ export function toSeconds(v) {
   return m ? +m[1] * 3600 + +m[2] * 60 + +(m[3] || 0) : null;
 }
 
-const airport = a => ({ icao: text(a.icao_code || a.icao).toUpperCase(), name: text(a.name), runway: text(a.plan_rwy || a.runway), lat: number(a.pos_lat), lon: number(a.pos_long) });
+const airport = a => ({ icao: text(a.icao_code || a.icao).toUpperCase(), name: text(a.name), runway: text(a.plan_rwy || a.runway), elevationFt: number(a.elevation), lat: number(a.pos_lat), lon: number(a.pos_long) });
 
-
-function performanceNumber(v) {
-  if (v === null || v === undefined || v === "") return null;
-  const n = Number(v);
-  return Number.isFinite(n) ? n : null;
-}
-function firstDefined(...values) { return values.find(v => v !== null && v !== undefined && v !== ""); }
-function parseTLR(tlr, originRunway, units) {
+/** SimBrief's runway analysis ("tlr"). Weights are in the plan's units, distances in feet. Empty values arrive as {} or []. */
+function runwayAnalysis(tlr, origin, destination) {
   if (!tlr || typeof tlr !== "object") return null;
-  const takeoff = tlr.takeoff || tlr.Takeoff || {};
-  const landing = tlr.landing || tlr.Landing || {};
-  const runways = takeoff.runways || takeoff.Runways || [];
-  const norm = v => String(v ?? "").toUpperCase().replace(/^RWY?\s*/, "").replace(/^0+/, "");
-  const selected = Array.isArray(runways) ? runways.find(r => norm(r.ident || r.runway || r.name) === norm(originRunway)) || (runways.length === 1 ? runways[0] : null) : null;
-  const dist = (obj, ...keys) => performanceNumber(firstDefined(...keys.map(k => obj?.[k])));
-  const conditions = takeoff.conditions || takeoff.Conditions || {};
-  const landConditions = landing.conditions || landing.Conditions || {};
-  const dry = landing.distance_dry || landing.DistanceDry || {};
-  const wet = landing.distance_wet || landing.DistanceWet || {};
-  const distanceValue = obj => {
-    const factored = obj.factored_distance || obj.FactoredDistance || {};
-    return dist(factored, "int", "value", "feet") ?? dist(obj, "factored_distance", "distance", "total_distance");
+  const conditions = c => ({ runway: text(c.planned_runway), weight: number(c.planned_weight), windDirection: number(c.wind_direction), windSpeed: number(c.wind_speed), temperatureC: number(c.temperature), altimeter: number(c.altimeter), surface: text(c.surface_condition) });
+  const runway = r => ({
+    ident: text(r.identifier), lengthFt: number(r.length), toraFt: number(r.length_tora), todaFt: number(r.length_toda), asdaFt: number(r.length_asda), ldaFt: number(r.length_lda),
+    elevationFt: number(r.elevation), headwindKt: number(r.headwind_component), crosswindKt: number(r.crosswind_component)
+  });
+  const landing = d => ({ weight: number(d.weight), flap: text(d.flap_setting), brakes: text(d.brake_setting), reversers: text(d.reverser_credit), vref: number(d.speeds_vref), actualFt: number(d.actual_distance), factoredFt: number(d.factored_distance) });
+  const off = tlr.takeoff || {}, on = tlr.landing || {};
+  const takeoff = {
+    conditions: conditions(off.conditions || {}),
+    runways: list(off.runway).map(r => ({
+      ...runway(r), flap: text(r.flap_setting), thrust: text(r.thrust_setting), bleed: text(r.bleed_setting), antiIce: text(r.anti_ice_setting),
+      flexC: number(r.flex_temperature), maxWeight: number(r.max_weight), v1: number(r.speeds_v1), vr: number(r.speeds_vr), v2: number(r.speeds_v2),
+      otherSpeed: number(r.speeds_other), otherSpeedName: text(r.speeds_other_id), decideFt: number(r.distance_decide), rejectFt: number(r.distance_reject), continueFt: number(r.distance_continue)
+    })).filter(r => r.ident)
   };
-  const vref = obj => dist(obj, "vref", "reference_speed", "speed") ?? dist(obj.speeds || obj.Speeds || {}, "vref", "Vref");
-  const result = {
-    source: "SimBrief TLR (OFP runway analysis)", units: units || "kg", runway: firstDefined(selected?.ident, selected?.runway, originRunway, conditions.planned_runway),
-    conditions: { airport: conditions.airport_icao, runway: conditions.planned_runway, weight: dist(conditions,"planned_weight"), windDirection: dist(conditions,"wind_direction"), windSpeed: dist(conditions,"wind_speed"), temperatureC: dist(conditions,"temperature"), altimeter: dist(conditions,"altimeter"), surface: conditions.surface_condition },
-    takeoff: selected ? { v1: dist(selected,"speeds_v1","V1","v1"), vr: dist(selected,"speeds_vr","VR","vr"), v2: dist(selected,"speeds_v2","V2","v2"), flap: firstDefined(selected.flap_setting,selected.FlapSetting), thrust: firstDefined(selected.thrust_setting,selected.ThrustSetting), flexC: dist(selected,"flex_temperature","FlexTemperature"), takeoffDistanceFt: dist(selected,"takeoff_distance","TakeoffDistance"), obstacleDistanceFt: dist(selected,"obstacle_distance","ObstacleDistance"), runwayLimitWeight: dist(selected,"runway_limit_weight","RunwayLimitWeight") } : null,
-    landing: { flap: firstDefined(landConditions.flap_setting,landConditions.FlapSetting), vrefDryKt: vref(dry), vrefWetKt: vref(wet), dryFactoredDistanceFt: distanceValue(dry), wetFactoredDistanceFt: distanceValue(wet), runway: landConditions.planned_runway, surface: landConditions.surface_condition }
+  const planned = findRunway(takeoff.runways, takeoff.conditions.runway || origin.runway);
+  // The takeoff monitor reads the planned runway's speeds from here.
+  Object.assign(takeoff, { v1: planned?.v1 ?? null, vr: planned?.vr ?? null, v2: planned?.v2 ?? null });
+  const arrival = {
+    conditions: conditions(on.conditions || {}), dry: landing(on.distance_dry || {}), wet: landing(on.distance_wet || {}),
+    runways: list(on.runway).map(r => ({ ...runway(r), maxWeightDry: number(r.max_weight_dry), maxWeightWet: number(r.max_weight_wet) })).filter(r => r.ident)
   };
-  const hasData = !!(result.takeoff && [result.takeoff.v1,result.takeoff.vr,result.takeoff.v2].some(Number.isFinite) || [result.landing.vrefDryKt,result.landing.dryFactoredDistanceFt].some(Number.isFinite));
-  return hasData ? result : null;
+  arrival.conditions.runway ||= destination.runway;
+  const result = { takeoff: takeoff.runways.length ? takeoff : null, landing: arrival.runways.length ? arrival : null };
+  return result.takeoff || result.landing ? result : null;
 }
 export function parseOfp(data) {
   if (!data?.origin || !data?.destination) throw new Error("This file is not a SimBrief flight plan.");
@@ -80,12 +78,13 @@ export function parseOfp(data) {
       "Payload": number(weights.payload), "Zero fuel": number(weights.est_zfw),
       "Takeoff": number(weights.est_tow), "Landing": number(weights.est_ldw)
     },
+    limits: { takeoff: number(weights.max_tow), landing: number(weights.max_ldw), zeroFuel: number(weights.max_zfw) },
     departs: toDate(times.sched_out || times.est_out),
     arrives: toDate(times.sched_in || times.est_in),
     enrouteSec: toSeconds(times.est_time_enroute),
     blockSec: toSeconds(times.est_block || times.sched_block),
     generated: toDate(params.time_generated),
-    performance: parseTLR(data.TLR || data.tlr, origin.runway, text(params.units)),
+    performance: runwayAnalysis(data.tlr || data.TLR, origin, destination),
     metar: { origin: text(data.origin.metar || weather.orig_metar), destination: text(data.destination.metar || weather.dest_metar) },
     fixes: fixes.map(f => ({
       ident: text(f.ident), airway: text(f.via_airway), altitudeFt: number(f.altitude_feet),
