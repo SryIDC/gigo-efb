@@ -977,7 +977,51 @@ $("resetAll").onclick = () => {
   location.reload();
 };
 
-// ---------- start ----------
+
+// ---------- Flight quality notification preferences ----------
+const QUALITY_NOTIFY_KEY="flightdeck.flight-quality-notifications.v1";
+const defaultQualityNotify={takeoff:true,landing:true,text:true,voice:false,hardOnly:false,volume:0.8};
+let qualityNotify={...defaultQualityNotify,...read(QUALITY_NOTIFY_KEY,{})};
+function renderQualityNotifySettings(){
+  $("qualityNotifyTakeoff").checked=!!qualityNotify.takeoff;
+  $("qualityNotifyLanding").checked=!!qualityNotify.landing;
+  $("qualityNotifyText").checked=!!qualityNotify.text;
+  $("qualityNotifyVoice").checked=!!qualityNotify.voice;
+  $("qualityNotifyHardOnly").checked=!!qualityNotify.hardOnly;
+  $("qualityVoiceVolume").value=String(Math.max(0,Math.min(1,Number(qualityNotify.volume)||0)));
+}
+function readQualityNotifySettings(){
+  qualityNotify={takeoff:$("qualityNotifyTakeoff").checked,landing:$("qualityNotifyLanding").checked,
+    text:$("qualityNotifyText").checked,voice:$("qualityNotifyVoice").checked,
+    hardOnly:$("qualityNotifyHardOnly").checked,volume:Number($("qualityVoiceVolume").value)};
+  write(QUALITY_NOTIFY_KEY,qualityNotify);
+  $("qualityNotifyStatus").textContent="Flight-quality notification preferences saved on this device.";
+}
+$("qualitySave")?.addEventListener("click",()=>{readQualityNotifySettings();toast("Flight quality notification settings saved.");});
+$("qualityTestVoice")?.addEventListener("click",()=>{
+  if(!("speechSynthesis" in window)){$("qualityNotifyStatus").textContent="Speech synthesis is unavailable in this system.";return;}
+  speechSynthesis.cancel();
+  const utterance=new SpeechSynthesisUtterance("FLIGHTDECK flight quality voice notifications are enabled.");
+  utterance.volume=Math.max(0,Math.min(1,Number($("qualityVoiceVolume").value)||0));
+  utterance.rate=0.95;speechSynthesis.speak(utterance);
+  $("qualityNotifyStatus").textContent="Playing a voice notification test.";
+});
+// Call this from the future validated takeoff/landing analyzer once a result is available.
+window.flightdeckQualityNotify=(phase,result)=>{
+  const category=String(phase||"").toLowerCase(),enabled=category==="takeoff"?qualityNotify.takeoff:category==="landing"?qualityNotify.landing:false;
+  if(!enabled||!result||!Number.isFinite(Number(result.score)))return false;
+  const score=Math.round(Number(result.score)),label=String(result.label|| (score>=90?"Butter":score>=75?"Smooth":score>=55?"Firm":"Rough"));
+  if(qualityNotify.hardOnly&&score>=75)return false;
+  const message=category==="takeoff"?`Takeoff quality: ${label}. Score ${score} out of 100.`:`Landing quality: ${label}. Score ${score} out of 100.`;
+  if(qualityNotify.text)toast(message);
+  if(qualityNotify.voice&&"speechSynthesis" in window){
+    speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(message);
+    u.volume=Math.max(0,Math.min(1,Number(qualityNotify.volume)||0));u.rate=0.95;speechSynthesis.speak(u);
+  }
+  return true;
+};
+renderQualityNotifySettings();
+\n// ---------- start ----------
 for (const input of document.querySelectorAll("input.icao")) input.addEventListener("input", () => (input.value = input.value.toUpperCase()));
 $("sbId").value = readText(KEYS.pilot) || readText(KEYS.user);
 $("staticId").value = readText(KEYS.static);
