@@ -28,7 +28,7 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
   const alerts = createTaxiAlerts();
   let airport = null, box = null, plan = null, route = null, routeM = 0, progress = null, live = null, traffic = [], error = "";
   const view = { at: [0, 0], scale: .6, turn: 0, follow: true, trackUp: true }; // scale is pixels per metre
-  let options = { neon: "cyan", feet: false }, dirty = true, checkedAt = 0;
+  let options = { neon: "cyan", feet: false }, dirty = true, checkedAt = 0, lines = [], taxiways = [], drawnFor = null;
 
   const here = () => (live ? [live.longitude, live.latitude] : null);
   const near = at => !!at && !!box && at[0] > box[0] - .03 && at[0] < box[2] + .03 && at[1] > box[1] - .03 && at[1] < box[3] + .03;
@@ -39,6 +39,16 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
     for (const n of a.graph.nodes) if (n.edges.length) add(n.coord);
     for (const r of a.graph.runways) rectangle(r.centre, r.heading, r.length, r.width).forEach(add);
     return b;
+  }
+  /** Sorts the shapes once, with the area each one covers, so that a picture only goes through what is on it. */
+  function sort(a) {
+    const extent = f => {
+      if (f.extent) return; const b = (f.extent = [Infinity, Infinity, -Infinity, -Infinity]);
+      const add = c => { if (typeof c[0] === "number") { b[0] = Math.min(b[0], c[0]); b[1] = Math.min(b[1], c[1]); b[2] = Math.max(b[2], c[0]); b[3] = Math.max(b[3], c[1]); } else c.forEach(add); };
+      add(f.geometry.coordinates);
+    };
+    if (a) { a.features.forEach(extent); a.ground.forEach(extent); }
+    lines = a ? a.features.filter(f => f.geometry.type === "LineString") : []; taxiways = lines.filter(f => /^taxi(way|lane)$/.test(f.properties.aeroway));
   }
   function draw() {
     const fit = fitCanvas(canvas); if (!fit) return;
@@ -51,6 +61,8 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
     // With the nose up there is more to see ahead than behind.
     const cx = w / 2, cy = follow && view.trackUp ? h * .62 : h / 2;
     const px = c => { const e = (c[0] - view.at[0]) * mx * k, n = (c[1] - view.at[1]) * my * k; return [cx + e * cos - n * sin, cy - (n * cos + e * sin)]; };
+    const reach = Math.hypot(w, Math.max(cy, h - cy) * 2) / 2 / k + 80, west = view.at[0] - reach / mx, east = view.at[0] + reach / mx, south = view.at[1] - reach / my, north = view.at[1] + reach / my;
+    const inView = f => f.extent[0] < east && f.extent[2] > west && f.extent[1] < north && f.extent[3] > south;
     const seen = (p, room) => p[0] > -room && p[0] < w + room && p[1] > -room && p[1] < h + room;
     const trace = (line, close) => { line.forEach((c, i) => { const p = px(c); if (i) g.lineTo(p[0], p[1]); else g.moveTo(p[0], p[1]); }); if (close) g.closePath(); };
     const area = (f, colour) => { const polygons = f.geometry.type === "Polygon" ? [f.geometry.coordinates] : f.geometry.type === "MultiPolygon" ? f.geometry.coordinates : []; g.fillStyle = colour; for (const rings of polygons) { g.beginPath(); for (const ring of rings) trace(ring, true); g.fill("evenodd"); } };
@@ -58,13 +70,13 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
     const text = (value, p, size, colour, halo) => { g.font = `700 ${size}px Inter,Arial,sans-serif`; g.textAlign = "center"; g.textBaseline = "middle"; if (halo) { g.lineWidth = 3.5; g.strokeStyle = halo; g.strokeText(value, p[0], p[1]); } g.fillStyle = colour; g.fillText(value, p[0], p[1]); };
     g.lineCap = g.lineJoin = "round";
 
-    for (const f of airport.ground) area(f, f.properties.aeroway === "terminal" ? C.terminal : C.apron);
-    const lines = airport.features.filter(f => f.geometry.type === "LineString"), taxi = lines.filter(f => /^taxi(way|lane)$/.test(f.properties.aeroway)), wide = f => f.properties.width || 20;
-    for (const f of lines) if (f.properties.aeroway === "service") stroke(f.geometry.coordinates, C.service, Math.max(1, wide(f) * k));
+    for (const f of airport.ground) if (inView(f)) area(f, f.properties.aeroway === "terminal" ? C.terminal : C.apron);
+    const close = lines.filter(inView), taxi = taxiways.filter(inView), wide = f => f.properties.width || 20;
+    for (const f of close) if (f.properties.aeroway === "service") stroke(f.geometry.coordinates, C.service, Math.max(1, wide(f) * k));
     for (const f of taxi) stroke(f.geometry.coordinates, C.edge, Math.max(3, (wide(f) + 3) * k));
-    for (const f of airport.features) if (/^taxi(way|lane)$/.test(f.properties.aeroway)) area(f, C.taxi);
+    for (const f of airport.features) if (f.geometry.type !== "LineString" && /^taxi(way|lane)$/.test(f.properties.aeroway) && inView(f)) area(f, C.taxi);
     for (const f of taxi) stroke(f.geometry.coordinates, C.taxi, Math.max(2, wide(f) * k));
-    for (const f of lines) if (f.properties.aeroway === "closed") stroke(f.geometry.coordinates, "#8a3b3b", Math.max(1.5, wide(f) * k * .5), 1, [6, 6]);
+    for (const f of close) if (f.properties.aeroway === "closed") stroke(f.geometry.coordinates, "#8a3b3b", Math.max(1.5, wide(f) * k * .5), 1, [6, 6]);
     for (const r of airport.graph.runways) {
       g.fillStyle = C.runway; g.beginPath(); trace(rectangle(r.centre, r.heading, r.length, r.width), true); g.fill();
       g.strokeStyle = C.paint; g.setLineDash([]); g.lineWidth = Math.max(1, .9 * k); g.stroke();
@@ -78,7 +90,7 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
         else if (k <= .35) text(name, px(spot(edge - inward * 90, 0)), 13, C.paint, C.back);
       }
     }
-    for (const f of lines) if (/^(lead-in|parking_position)$/.test(f.properties.aeroway) && k > .3) stroke(f.geometry.coordinates, C.centre, Math.max(.6, .35 * k), .75);
+    for (const f of close) if (/^(lead-in|parking_position)$/.test(f.properties.aeroway) && k > .3) stroke(f.geometry.coordinates, C.centre, Math.max(.6, .35 * k), .75);
     for (const f of taxi) stroke(f.geometry.coordinates, C.centre, Math.max(.8, .45 * k));
     if (k > .12) for (const x of airport.graph.holds) if (isFinite(x.heading)) stroke([ahead(x.coord, x.heading - 90, (x.width || 23) / 2), ahead(x.coord, x.heading + 90, (x.width || 23) / 2)], x.ils ? C.centre : "#ff5b4d", Math.max(1.6, 1.8 * k));
 
@@ -86,7 +98,7 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
       const neon = NEON[options.neon] || NEON.cyan, left = slice(route.line, Math.min(routeM, route.lengthM - 1), route.lengthM);
       if (routeM > 1) stroke(slice(route.line, 0, routeM), neon, Math.max(1.5, 2 * k), .28);
       const soft = roundCorners(left, 32);
-      for (let i = 0; i < 5; i++) stroke(soft, neon, Math.max(24 - i * 4, (44 - i * 8) * k), .07 + i * .04);
+      for (const [least, m, alpha] of [[24, 44, .1], [17, 30, .16], [11, 18, .22]]) stroke(soft, neon, Math.max(least, m * k), alpha);
       stroke(left, neon, Math.max(4, 5 * k)); stroke(left, "#ffffff", Math.max(1.4, 1.8 * k), .95);
       for (const [stop, colour] of [...route.crossings.filter(c => !c.cleared).map(c => [c, "#ffb020"]), ...(route.hold ? [[route.hold, "#ff2e63"]] : [])]) stroke([ahead(stop.coord, stop.heading - 90, (stop.width || 25) / 2 + 6), ahead(stop.coord, stop.heading + 90, (stop.width || 25) / 2 + 6)], colour, Math.max(5, 4 * k));
       if (route.stand && isFinite(route.stand.heading)) { const s = route.stand, size = (s.radiusM || 18) * 1.6; g.strokeStyle = neon; g.lineWidth = 2.5; g.setLineDash([]); g.beginPath(); trace(rectangle(s.coord, s.heading, size, size), true); g.stroke(); }
@@ -161,7 +173,7 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
   return {
     view, zoom, distance,
     get airport() { return airport; }, get route() { return route; }, get error() { return error; },
-    set(next) { airport = next; box = next ? bounds(next) : null; alerts.reset(); view.follow = true; if (next && !near(here())) fitTo([[box[0], box[1]], [box[2], box[3]]]); replan(); },
+    set(next) { airport = next; box = next ? bounds(next) : null; sort(next); alerts.reset(); view.follow = true; if (next && !near(here())) fitTo([[box[0], box[1]], [box[2], box[3]]]); replan(); },
     setPlan(value) { plan = typeof value === "string" ? parseClearance(value) : value; replan(); },
     setOptions(o) { options = { ...options, ...o }; dirty = true; },
     setLive(d) { const first = !live && d; live = d; if (first && route && plan) replan(); },
@@ -170,7 +182,14 @@ export function createAirportMap(canvas, { onHud = () => {}, onAlert = () => {} 
     runways: () => (airport ? airport.graph.runways.reduce((all, r) => all.concat(r.ends.filter(Boolean)), []) : []),
     follow(on) { view.follow = on; dirty = true; }, near: () => near(here()),
     /** Alerts and guidance run while the map is closed as well; drawing only while it is open. */
-    tick(open, now) { if (now - checkedAt > 180) { checkedAt = now; if (live || airport) check(!open); } if (open && (dirty || view.follow)) { dirty = false; draw(); } },
+    tick(open, now, moving) { if (now - checkedAt < (open || moving ? 180 : 1000)) return; checkedAt = now; if (live || airport) check(!open); },
+    paint() {
+      // While following, a new picture is needed once the aircraft has moved by a third of a pixel or a tenth of a degree.
+      const now = live && [live.longitude, live.latitude, live.headingTrue], was = drawnFor;
+      if (now && !(was && Math.hypot(now[0] - was[0], now[1] - was[1]) * 111320 * view.scale < .33 && Math.abs(now[2] - was[2]) < .1)) dirty = true;
+      if (!now && was) dirty = true;
+      if (dirty) { dirty = false; drawnFor = now; draw(); }
+    },
     redraw() { dirty = true; }
   };
 }

@@ -11,7 +11,7 @@ const R = Math.PI / 180, mercator = lat => Math.log(Math.tan(Math.PI / 4 + Math.
 export function createRouteMap(box) {
   const under = h("div", { class: "map-under" }), canvas = h("canvas", { class: "map-over" }), RANGES = [5, 10, 20, 40, 80, 160, 320, 640];
   box.appendChild(under); box.appendChild(canvas);
-  let range = 40, centre = null, follow = true, bing = null, weather = false, wxr = null, live = null, route = [], traffic = [], dirty = true, sentAt = 0;
+  let range = 40, centre = null, follow = true, bing = null, weather = false, wxr = null, live = null, route = [], traffic = [], dirty = true, sentFor = "", placed = "", drawnFor = null;
   const sdk = window.msfssdk;
   function start() {
     if (bing || !sdk || !sdk.BingComponent) return;
@@ -19,7 +19,7 @@ export function createRouteMap(box) {
       const { FSComponent, BingComponent, Subject, ArraySubject, Vec2Subject, Vec2Math } = sdk;
       wxr = Subject.create({ mode: RADAR.OFF, arcRadians: Math.PI / 2 });
       const ref = FSComponent.createRef();
-      FSComponent.render(FSComponent.buildComponent(BingComponent, { ref, id: "FlightEfbMap", mode: TOP_DOWN, resolution: Vec2Subject.create(Vec2Math.create(1024, 1024)), wxrMode: wxr, earthColors: ArraySubject.create(BingComponent.createEarthColorsArray("#0c2a45", TERRAIN, 0, 30000, 61)), onBoundCallback: () => { dirty = true; } }), under);
+      FSComponent.render(FSComponent.buildComponent(BingComponent, { ref, id: "FlightEfbMap", mode: TOP_DOWN, resolution: Vec2Subject.create(Vec2Math.create(1024, 1024)), wxrMode: wxr, earthColors: ArraySubject.create(BingComponent.createEarthColorsArray("#0c2a45", TERRAIN, 0, 30000, 61)), onBoundCallback: () => { sentFor = ""; dirty = true; } }), under);
       bing = ref.instance;
     } catch (e) { console.warn("Flight EFB: terrain map unavailable", e); bing = null; }
   }
@@ -30,8 +30,9 @@ export function createRouteMap(box) {
     g.clearRect(0, 0, w, height); if (!at) return;
     const perNm = Math.min(w, height) / 2 / range, k = perNm * 60 * Math.cos(at.lat * R), y0 = mercator(at.lat), side = Math.max(w, height);
     const px = p => [w / 2 + ((p.lon - at.lon + 540) % 360 - 180) * k, height / 2 - (mercator(p.lat) - y0) * k];
-    under.style.width = under.style.height = `${side}px`; under.style.left = `${(w - side) / 2}px`; under.style.top = `${(height - side) / 2}px`;
-    if (bing && Date.now() - sentAt > 80) { sentAt = Date.now(); try { bing.setPositionRadius(new LatLong(at.lat, at.lon), side / 2 / perNm * 1852); } catch (e) { bing = null; } }
+    if (placed !== `${w}x${height}`) { placed = `${w}x${height}`; under.style.width = under.style.height = `${side}px`; under.style.left = `${(w - side) / 2}px`; under.style.top = `${(height - side) / 2}px`; }
+    const place = `${at.lat.toFixed(5)} ${at.lon.toFixed(5)} ${perNm} ${side}`;
+    if (bing && place !== sentFor) { sentFor = place; try { bing.setPositionRadius(new LatLong(at.lat, at.lon), side / 2 / perNm * 1852); } catch (e) { bing = null; } }
     g.lineJoin = g.lineCap = "round";
     const text = (value, x, y, size, colour, align) => { g.font = `600 ${size}px Inter,Arial,sans-serif`; g.textAlign = align || "left"; g.textBaseline = "middle"; g.lineWidth = 3.5; g.strokeStyle = "rgba(6,10,14,.85)"; g.strokeText(value, x, y); g.fillStyle = colour; g.fillText(value, x, y); };
     if (!bing) { g.strokeStyle = "#22303c"; g.lineWidth = 1; for (let i = 1; i <= 2; i++) { g.beginPath(); g.arc(w / 2, height / 2, Math.min(w, height) / 4 * i, 0, 7); g.stroke(); } }
@@ -68,7 +69,12 @@ export function createRouteMap(box) {
     follow() { follow = true; dirty = true; },
     toggleWeather() { weather = !weather; if (wxr && sdk) wxr.set({ mode: weather ? RADAR.TOPVIEW : RADAR.OFF, arcRadians: Math.PI / 2 }); },
     set(values) { if ("live" in values) live = values.live; if (values.route) route = values.route; if (values.traffic) traffic = values.traffic; dirty = true; },
-    awake(on) { try { if (bing) { if (on) bing.wake(); else bing.sleep(); } } catch (e) { /* older game */ } show(under, on); dirty = true; },
-    tick() { if (dirty || follow) { dirty = false; draw(); } }
+    awake(on) { sentFor = ""; try { if (bing) { if (on) bing.wake(); else bing.sleep(); } } catch (e) { /* older game */ } show(under, on); dirty = true; },
+    tick() {
+      const now = live && [live.longitude, live.latitude, live.headingTrue], was = drawnFor;
+      // A third of a pixel, on a map that is some 600 pixels across.
+      if (now && !(was && Math.hypot(now[0] - was[0], now[1] - was[1]) * 60 < range / 900 && Math.abs(now[2] - was[2]) < .5)) dirty = true;
+      if (dirty) { dirty = false; drawnFor = now; draw(); }
+    }
   };
 }

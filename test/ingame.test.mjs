@@ -41,6 +41,14 @@ test("the game bridge shares state, answers requests and passes clean aircraft d
   assert.equal(events.at(-1).status.connected, false); assert.ok(events.some(e => e.type === "live" && e.data === null), "the aircraft is gone with the link");
   assert.equal(cleanLive({ latitude: 200, longitude: 1 }), null); bridge.stop();
 });
+test("a tablet that the game does not draw stays linked, and only a dead one is dropped", needsWs, async () => {
+  const events = [], bridge = createGameBridge({ port: 0, publish: e => events.push(e), pingMs: 20, silentMs: 150, staleMs: 60 }), { port } = await bridge.start(), wait = ms => new Promise(done => setTimeout(done, ms));
+  const s = await opened(`ws://127.0.0.1:${port}/game?token=${bridge.token}`); s.send(JSON.stringify({ t: "live", d: { latitude: 13, longitude: 80 } }));
+  await wait(400); assert.equal(bridge.status().connected, true, "it says nothing, but it answers the ping");
+  assert.deepEqual(events.filter(e => e.type === "live").map(e => e.data && e.data.latitude), [13, null], "old positions are not shown as live");
+  s.pong = () => {}; s._receiver.removeAllListeners("ping"); await wait(400); assert.equal(bridge.status().connected, false, "a crashed game does not answer");
+  s.terminate(); bridge.stop();
+});
 test("without the in-game link the rest of the app carries on", async () => {
   const bridge = createGameBridge({ port: 0, load: () => { throw new Error("Cannot find module 'ws'"); } }), status = await bridge.start();
   assert.equal(status.running, false); assert.equal(status.connected, false); assert.match(status.error, /npm install/);
@@ -91,4 +99,10 @@ test("the next waypoint is the end of the leg being flown", () => {
 test("the in-game styles use nothing newer than the game's browser", () => {
   const css = fs.readFileSync(new URL("../ingame/src/style.css", import.meta.url), "utf8").replace(/\/\*.*?\*\//gs, "");
   assert.doesNotMatch(css, /display:grid|[^-]gap:|backdrop-filter|inset:|aspect-ratio|clamp\(|min\(|max\(|:is\(|:where\(|color-mix|@container|:focus-visible|position:sticky/);
+});
+test("the in-game styles stay clear of the tablet's own", () => {
+  const css = fs.readFileSync(new URL("../ingame/src/style.css", import.meta.url), "utf8").replace(/\/\*.*?\*\//gs, "");
+  // Names that the simulator's stylesheet gives a look of its own. Its .dock squeezed ours to a thin bar.
+  assert.doesNotMatch(css, /\.(dock|title|status-bar|efb|efb-view|efb-container|app-container|notification)(?![\w-])/);
+  assert.match(css, /\.flight-efb-app\{position:relative/, "an absolute page covers the tablet's own bar at the bottom");
 });

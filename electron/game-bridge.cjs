@@ -6,7 +6,8 @@ const crypto = require("node:crypto");
 const webSocketServer = () => require("ws").WebSocketServer;
 
 const MAX_MESSAGE = 256 * 1024;
-const SILENT_MS = 12000; // the game side sends something at least every 4 seconds
+const PING_MS = 4000, SILENT_MS = 40000; // a loading screen can keep the game from answering for a while
+const STALE_MS = 12000; // aircraft data older than this is no longer shown as live
 const num = (v, min, max) => (typeof v === "number" && Number.isFinite(v) && v >= min && v <= max ? v : null);
 /** What the aircraft data may hold: [lowest, highest]. Anything else is dropped before the app sees it. */
 const LIVE = {
@@ -28,8 +29,8 @@ function cleanLive(d) {
   return out;
 }
 
-function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port = 38742, version = "", actions = {}, publish = () => {}, load = webSocketServer } = {}) {
-  let server = null, sockets = null, starting = null, error = "", clients = new Set(), known = null;
+function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port = 38742, version = "", actions = {}, publish = () => {}, load = webSocketServer, pingMs = PING_MS, silentMs = SILENT_MS, staleMs = STALE_MS } = {}) {
+  let server = null, sockets = null, starting = null, error = "", clients = new Set(), known = null, liveAt = 0;
   const state = new Map(); // what the game side shows: sent whole when it connects, then as it changes
 
   const status = () => ({ running: !!server, port: server?.address()?.port ?? port, connected: clients.size > 0, version: known?.version || "", current: !known || known.version === version, error });
@@ -52,8 +53,8 @@ function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port
       known = { version: String(m.version || "").slice(0, 20) };
       send(socket, { t: "welcome", version, state: Object.fromEntries(state) });
       publish({ type: "status", status: status() });
-    } else if (m.t === "live") { const data = cleanLive(m.d); if (data) publish({ type: "live", data }); }
-    else if (m.t === "away") publish({ type: "live", data: null });
+    } else if (m.t === "live") { const data = cleanLive(m.d); if (data) { liveAt = Date.now(); publish({ type: "live", data }); } }
+    else if (m.t === "away") { liveAt = 0; publish({ type: "live", data: null }); }
     else if (m.t === "traffic") publish({ type: "traffic", traffic: (Array.isArray(m.list) ? m.list : []).slice(0, 300).flatMap(a => { const d = cleanLive(a); return d ? [{ ...d, id: String(a.id).slice(0, 40) }] : []; }) });
     else if (m.t === "event" && typeof m.name === "string") publish({ type: "event", name: m.name.slice(0, 30), data: m.data });
     else if (m.t === "ask" && typeof m.name === "string") {
@@ -69,10 +70,11 @@ function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port
   function connect(socket) {
     clients.add(socket); socket.heard = Date.now();
     socket.on("message", data => { receive(socket, data.toString("utf8")); });
+    socket.on("pong", () => { socket.heard = Date.now(); });
     socket.on("error", () => {});
     socket.on("close", () => {
       clients.delete(socket);
-      if (!clients.size) { known = null; publish({ type: "live", data: null }); }
+      if (!clients.size) { known = null; liveAt = 0; publish({ type: "live", data: null }); }
       publish({ type: "status", status: status() });
     });
   }
@@ -94,8 +96,13 @@ function createGameBridge({ token = crypto.randomBytes(24).toString("hex"), port
       next.once("error", e => { error = e.code === "EADDRINUSE" ? `Port ${port} is already in use. Close the other copy of this app and try again.` : e.message; resolve(status()); });
       next.listen(port, "127.0.0.1", () => {
         server = next; sockets = wss;
-        // A game that crashed leaves its connection half open.
-        next.timer = setInterval(() => { for (const c of clients) if (Date.now() - c.heard > SILENT_MS) c.terminate(); }, 4000); next.timer.unref?.();
+        // The tablet's page stands still while the game does not draw it, so silence alone does not mean that
+        // it is gone. The game's network code answers a ping by itself; only a crashed game does not.
+        next.timer = setInterval(() => {
+          const now = Date.now();
+          for (const c of clients) if (now - c.heard > silentMs) c.terminate(); else if (c.readyState === 1) c.ping();
+          if (liveAt && now - liveAt > staleMs) { liveAt = 0; publish({ type: "live", data: null }); }
+        }, pingMs); next.timer.unref?.();
         resolve(status());
       });
     }).finally(() => { starting = null; });

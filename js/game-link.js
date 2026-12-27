@@ -1,7 +1,7 @@
 // The desktop end of the tablet in the game: shares this flight with it and carries out what is asked there.
 import { $, h, notify } from "./ui.js";
 const desktop = window.flightdeckBuildInfo;
-let status = null, handlers = {};
+let status = null, handlers = {}, leaving = 0, told = false;
 /** Sends a value to the game side. It is kept there until it changes. */
 export const share = (key, value) => desktop?.gameSet?.(key, value === undefined ? null : JSON.parse(JSON.stringify(value)));
 export const gameConnected = () => !!status?.connected;
@@ -22,6 +22,12 @@ function render() {
 export async function showGameLink() { if (desktop?.gameStatus) { const now = await desktop.gameStatus().catch(() => null); if (!now) return; status = { ...now, error: now.error || status?.error, ok: status?.ok }; render(); } }
 export function onGameChange(f) { (handlers.changed ??= []).push(f); }
 
+/** A short break, such as a loading screen, is not worth a message. */
+function linkChanged() {
+  clearTimeout(leaving);
+  if (!gameConnected()) { leaving = setTimeout(() => { told = false; notify({ page: "sim", title: "In-game tablet disconnected", text: "It links up again by itself.", tag: "game" }); }, 15000); return; }
+  if (!told) { told = true; notify({ page: "sim", title: "In-game tablet connected", text: "It shows this flight now.", tag: "game" }); }
+}
 export function initGameLink(actions) {
   handlers = { ...handlers, ...actions };
   render();
@@ -31,7 +37,7 @@ export function initGameLink(actions) {
   desktop.onGameEvent(event => {
     if (event.type === "status") {
       const was = gameConnected(); status = { ...status, ...event.status, error: event.status.error || "" }; render();
-      if (was !== gameConnected()) notify({ page: "sim", title: gameConnected() ? "In-game tablet connected" : "In-game tablet disconnected", text: gameConnected() ? "It shows this flight now." : "It links up again by itself.", tag: "game" });
+      if (was !== gameConnected()) linkChanged();
     } else if (event.type === "do") actions[event.name]?.(event.args);
     else if (event.type === "event" && event.name === "touch") actions.touch?.(event.data);
   });

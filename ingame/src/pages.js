@@ -91,12 +91,12 @@ export function taxi(ctx) {
   const follow = button("Follow", () => map.follow(true), "small"), up = button("Nose up", () => { map.view.trackUp = !map.view.trackUp; set(up, map.view.trackUp ? "Nose up" : "North up"); map.follow(true); }, "small");
   show(crossed, false); show(alert, false); chipsNow(); explain(); keysNow();
   return {
-    full: true, map,
+    full: true, map, fps: 20, frame() { map.paint(); },
     el: h("div", { class: "split" }, side, h("div", { class: "stage" }, canvas, alert, crossed, tiles, h("div", { class: "tools" }, follow, up, button("+", () => map.zoom(1.4), "small sq"), button("−", () => map.zoom(1 / 1.4), "small sq")))),
     setPlan(next, quiet) { plan = { tokens: next.tokens || [], hold: next.hold || "", cross: next.cross || [], from: next.from || "", to: next.to || "" }; send(quiet); },
     opened(airport) { map.set(airport); set(title, airport ? `${airport.icao} ${airport.name || ""}` : "No airport open"); keysNow(); explain(); },
     say(text, bad) { set(title, text); title.className = bad ? "bad" : ""; },
-    update() { map.redraw(); }, tick(open, now) { map.tick(open, now); }
+    update(key) { if (key !== "live") map.redraw(); }, tick: map.tick
   };
 }
 
@@ -107,7 +107,7 @@ export function radar(ctx) {
   set(range, `${map.range} NM`);
   box.appendChild(info); box.appendChild(h("div", { class: "tools" }, range, button("Follow", () => map.follow(), "small"), wx, button("+", () => zoom(-1), "small sq"), button("−", () => zoom(1), "small sq")));
   return {
-    full: true, el: box, open() { map.start(); map.awake(true); }, close() { map.awake(false); }, frame() { map.tick(); },
+    full: true, fps: 15, el: box, open() { map.start(); map.awake(true); }, close() { map.awake(false); }, frame() { map.tick(); },
     update(key) {
       const d = ctx.state.live; map.set({ live: d, route: ctx.route(), traffic: ctx.state.traffic });
       if (key === "live" || !key) { const next = nextFix(ctx.route(), d); set(info, !d ? "Load a flight to see your aircraft." : `${nf(d.altitudeFt)} ft   ${nf(d.groundSpeedKt)} kt   ${deg(d.headingTrue)}${next ? `   ${next.ident} ${nf(next.nm, next.nm < 10 ? 1 : 0)} NM` : ""}   ${ctx.state.traffic.length} aircraft nearby`); }
@@ -193,11 +193,19 @@ export function vpilot(ctx) {
 
 export function intelligence(ctx) {
   const pfd = h("canvas", {}), nd = h("canvas", {}), RANGES = [10, 20, 40, 80, 160, 320]; let range = store.get("nd", 40);
-  const cells = ["COM 1", "Standby", "Squawk", "N1", "Flaps", "Gear", "Above ground", "Load"].map(stat);
+  const cells = ["COM 1", "Standby", "Squawk", "N1", "Flaps", "Gear", "Height", "Load"].map(stat);
+  let pictures = "";
   const zoom = step => { range = RANGES[Math.max(0, Math.min(5, RANGES.indexOf(range) + step))]; store.set("nd", range); };
   return {
     full: true, el: h("div", { class: "cockpit" }, h("div", { class: "screens" }, h("div", {}, pfd), h("div", {}, nd, h("div", { class: "tools" }, button("+", () => zoom(-1), "small sq"), button("−", () => zoom(1), "small sq")))), h("div", { class: "stats" }, ...cells)),
-    frame() { const d = ctx.fast() || null, a = fitCanvas(pfd), b = fitCanvas(nd); if (a) drawPfd(a.g, a.w, a.h, d); if (b) drawNd(b.g, b.w, b.h, d, { route: ctx.route(), traffic: ctx.state.traffic, rangeNm: range }); },
+    open() { pictures = ""; }, resize() { pictures = ""; }, fps: 30,
+    frame() {
+      const d = ctx.fast() || null, small = v => (typeof v === "number" ? Math.round(v * 10) : v);
+      // Nothing to draw again while everything stands still, as it does at the gate.
+      const key = [pfd.clientWidth, pfd.clientHeight, range, ctx.route().length, ctx.state.traffic.length && ctx.state.traffic.map(t => Math.round(t.latitude * 1e4 + t.longitude * 1e4 + t.altitudeFt)).join(), d && Math.round(d.latitude * 1e5), d && Math.round(d.longitude * 1e5), ...(d ? Object.keys(d).filter(k => k !== "latitude" && k !== "longitude" && k !== "n1").map(k => small(d[k])) : [])].join("|");
+      if (key === pictures) return; pictures = key;
+      const a = fitCanvas(pfd), b = fitCanvas(nd); if (a) drawPfd(a.g, a.w, a.h, d); if (b) drawNd(b.g, b.w, b.h, d, { route: ctx.route(), traffic: ctx.state.traffic, rangeNm: range });
+    },
     update() { const d = ctx.state.live || {}; [mhz(d.com1), mhz(d.com1Standby), typeof d.squawk === "number" ? String(d.squawk).padStart(4, "0") : "—", d.n1 && d.n1.length ? d.n1.map(v => nf(v)).join("  ") : "—", nf(d.flaps), d.gear === null || d.gear === undefined ? "—" : d.gear > .5 ? "Down" : "Up", typeof d.altitudeAglFt === "number" ? `${nf(d.altitudeAglFt)} ft` : "—", typeof d.gForce === "number" ? `${d.gForce.toFixed(2)} G` : "—"].forEach((v, i) => cells[i].put(v)); }
   };
 }
@@ -206,12 +214,12 @@ export function monitor(ctx) {
   const cells = ["Touchdown rate", "Peak load", "Runway", "Past the threshold", "Off the centreline", "Pitch", "Bank", "Crab angle", "Speed", "Wind"].map(stat), rows = h("div", { class: "card flush" }), title = h("h2", {}, "Last landing");
   const side = v => (typeof v === "number" ? Math.abs(v) < .5 ? "On it" : `${Math.abs(v).toFixed(1)} m ${v > 0 ? "right" : "left"}` : "—");
   return {
-    el: h("div", { class: "page" }, card(null, title, h("div", { class: "stats" }, ...cells), note("Measured on every frame in the game. For simulation only.")), rows),
+    el: h("div", { class: "page" }, card(null, title, h("div", { class: "stats" }, ...cells), note("Measured up to 50 times a second in the game. For simulation only.")), rows),
     update(key) {
       if (key && key !== "landings") return;
       const list = ctx.state.landings || [], x = list[0]; set(title, x ? `Last landing${x.score !== undefined ? `: ${x.label}, ${x.score} out of 100` : ""}` : "No landing recorded yet");
       const v = x || {}; [v.fpm ? `${nf(v.fpm)} ft/min` : "—", v.peakG ? `${v.peakG.toFixed(2)} G` : "—", v.runway || "—", typeof v.pastThresholdM === "number" ? `${nf(v.pastThresholdM)} m` : "—", side(v.offCentreM), typeof v.pitch === "number" ? `${v.pitch.toFixed(1)}° up` : "—", typeof v.bank === "number" ? `${Math.abs(v.bank).toFixed(1)}°` : "—", typeof v.crab === "number" ? `${Math.abs(v.crab).toFixed(1)}°` : "—", v.ias ? `${nf(v.ias)} kt` : "—", v.windKt ? `${deg(v.windDir)} ${nf(v.windKt)} kt` : "—"].forEach((t, i) => cells[i].put(t));
-      fill(rows, list.slice(1, 12).map(y => h("div", { class: "tr" }, h("span", { class: "strong" }, y.runway || "—"), h("span", {}, `${nf(y.fpm)} ft/min`), h("span", {}, y.peakG ? `${y.peakG.toFixed(2)} G` : ""), h("span", {}, side(y.offCentreM)), h("span", {}, new Date(y.time).toLocaleDateString()))));
+      fill(rows, list.slice(1, 12).map(y => h("div", { class: "tr" }, h("span", { class: "strong" }, y.runway || "—"), h("span", {}, `${nf(y.fpm)} ft/min`), h("span", {}, y.peakG ? `${y.peakG.toFixed(2)} G` : ""), h("span", {}, side(y.offCentreM)), h("span", {}, new Date(y.time).toISOString().slice(0, 10)))));
       show(rows, list.length > 1);
     }
   };

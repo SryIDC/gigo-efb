@@ -12,11 +12,11 @@ let tablet = null;
 function start() {
   if (tablet) return tablet;
   tablet = createTablet({ version: VERSION, base: BASE });
-  let failed = 0;
-  const loop = () => { try { tablet.frame(); failed = 0; } catch (e) { if (failed++ < 3) console.error("Flight EFB", e); } window.requestAnimationFrame(loop); };
-  window.requestAnimationFrame(loop);
   return tablet;
 }
+let failed = 0;
+/** Called by the tablet for every picture it draws, and only while this app is the open one. */
+function draw() { try { tablet.frame(); failed = 0; } catch (e) { if (failed++ < 3) console.error("Flight EFB", e); } }
 
 function register() {
   const sdk = window.msfssdk, efb = window.EFB_API;
@@ -31,7 +31,7 @@ function register() {
     onResume() { tablet.setVisible(true); }
     onPause() { tablet.setVisible(false); }
     onClose() { tablet.setVisible(false); }
-    onUpdate() { tablet.fit(); }
+    onUpdate() { draw(); }
     routeGamepadInteractionEvent() {}
     handlePageKeyAction() {}
   }
