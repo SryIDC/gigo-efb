@@ -1021,7 +1021,7 @@ window.flightdeckQualityNotify=(phase,result)=>{
   return true;
 };
 renderQualityNotifySettings();
-\n// ---------- start ----------
+// ---------- start ----------
 for (const input of document.querySelectorAll("input.icao")) input.addEventListener("input", () => (input.value = input.value.toUpperCase()));
 $("sbId").value = readText(KEYS.pilot) || readText(KEYS.user);
 $("staticId").value = readText(KEYS.static);
