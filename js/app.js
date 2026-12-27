@@ -977,7 +977,51 @@ $("resetAll").onclick = () => {
   location.reload();
 };
 
-// ---------- start ----------
+
+// ---------- Flight quality notification preferences ----------
+const QUALITY_NOTIFY_KEY="flightdeck.flight-quality-notifications.v1";
+const defaultQualityNotify={takeoff:true,landing:true,text:true,voice:false,hardOnly:false,volume:0.8};
+let qualityNotify={...defaultQualityNotify,...read(QUALITY_NOTIFY_KEY,{})};
+function renderQualityNotifySettings(){
+  $("qualityNotifyTakeoff").checked=!!qualityNotify.takeoff;
+  $("qualityNotifyLanding").checked=!!qualityNotify.landing;
+  $("qualityNotifyText").checked=!!qualityNotify.text;
+  $("qualityNotifyVoice").checked=!!qualityNotify.voice;
+  $("qualityNotifyHardOnly").checked=!!qualityNotify.hardOnly;
+  $("qualityVoiceVolume").value=String(Math.max(0,Math.min(1,Number(qualityNotify.volume)||0)));
+}
+function readQualityNotifySettings(){
+  qualityNotify={takeoff:$("qualityNotifyTakeoff").checked,landing:$("qualityNotifyLanding").checked,
+    text:$("qualityNotifyText").checked,voice:$("qualityNotifyVoice").checked,
+    hardOnly:$("qualityNotifyHardOnly").checked,volume:Number($("qualityVoiceVolume").value)};
+  write(QUALITY_NOTIFY_KEY,qualityNotify);
+  $("qualityNotifyStatus").textContent="Flight-quality notification preferences saved on this device.";
+}
+$("qualitySave")?.addEventListener("click",()=>{readQualityNotifySettings();toast("Flight quality notification settings saved.");});
+$("qualityTestVoice")?.addEventListener("click",()=>{
+  if(!("speechSynthesis" in window)){$("qualityNotifyStatus").textContent="Speech synthesis is unavailable in this system.";return;}
+  speechSynthesis.cancel();
+  const utterance=new SpeechSynthesisUtterance("FLIGHTDECK flight quality voice notifications are enabled.");
+  utterance.volume=Math.max(0,Math.min(1,Number($("qualityVoiceVolume").value)||0));
+  utterance.rate=0.95;speechSynthesis.speak(utterance);
+  $("qualityNotifyStatus").textContent="Playing a voice notification test.";
+});
+// Call this from the future validated takeoff/landing analyzer once a result is available.
+window.flightdeckQualityNotify=(phase,result)=>{
+  const category=String(phase||"").toLowerCase(),enabled=category==="takeoff"?qualityNotify.takeoff:category==="landing"?qualityNotify.landing:false;
+  if(!enabled||!result||!Number.isFinite(Number(result.score)))return false;
+  const score=Math.round(Number(result.score)),label=String(result.label|| (score>=90?"Butter":score>=75?"Smooth":score>=55?"Firm":"Rough"));
+  if(qualityNotify.hardOnly&&score>=75)return false;
+  const message=category==="takeoff"?`Takeoff quality: ${label}. Score ${score} out of 100.`:`Landing quality: ${label}. Score ${score} out of 100.`;
+  if(qualityNotify.text)toast(message);
+  if(qualityNotify.voice&&"speechSynthesis" in window){
+    speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(message);
+    u.volume=Math.max(0,Math.min(1,Number(qualityNotify.volume)||0));u.rate=0.95;speechSynthesis.speak(u);
+  }
+  return true;
+};
+renderQualityNotifySettings();
+\n// ---------- start ----------
 for (const input of document.querySelectorAll("input.icao")) input.addEventListener("input", () => (input.value = input.value.toUpperCase()));
 $("sbId").value = readText(KEYS.pilot) || readText(KEYS.user);
 $("staticId").value = readText(KEYS.static);
@@ -996,7 +1040,24 @@ show(location.hash.slice(1));
 // Phase and surface displays are derived only from actual SimConnect data.
 // Airport taxiway geometry/clearance routing is intentionally not fabricated.
 let efbLive = null;
-window.addEventListener("efb:telemetry", event => { efbLive = event.detail || null; renderIntelligence(); renderTaxi(); });
+let goAroundCandidate = null;
+let goAroundDetectedAt = 0;
+let goAroundPrev = null;
+window.addEventListener("efb:telemetry", event => {
+  const d = event.detail || null;
+  if (d && goAroundPrev && !d.onGround && !goAroundPrev.onGround) {
+    const lowApproachDescent = goAroundPrev.altitudeFt < 6000 && goAroundPrev.verticalSpeedFpm < -450;
+    const climbingNow = d.altitudeFt < 8000 && d.verticalSpeedFpm > 500 && d.indicatedAirspeedKt > 70;
+    if (lowApproachDescent && climbingNow) {
+      goAroundCandidate = { time: Date.now(), altitudeFt: d.altitudeFt, verticalSpeedFpm: d.verticalSpeedFpm };
+      goAroundDetectedAt = Date.now();
+    }
+  }
+  goAroundPrev = d;
+  efbLive = d;
+  renderIntelligence();
+  renderTaxi();
+});
 const efbPlan = () => { try { const raw=read(KEYS.ofp,null); return raw ? parseOfp(raw) : null; } catch { return null; } };
 function efbPhase(d) {
   if (!d) return "Waiting for simulator";
@@ -1011,6 +1072,13 @@ function renderIntelligence() {
   const d=efbLive, p=efbPlan();
   phase.textContent=efbPhase(d); phase.className="chip"+(d?" ok":" warn");
   const qnhReport=[...airports()].map(([,icao])=>wx.get(icao)?.data?.metar).filter(Boolean).map(decodeMetar).find(m=>m.qnh); const pressureAlt=Number.isFinite(d?.pressureAltitudeFt)?d.pressureAltitudeFt:null; const flightLevel=pressureAlt===null?null:Math.round(pressureAlt/100); stats.replaceChildren(...(d?[stat("SimConnect altitude",nf(d.altitudeFt)+" ft"),stat("Indicated altitude",Number.isFinite(d.indicatedAltitudeFt)?nf(d.indicatedAltitudeFt)+" ft":"—"),stat("Pressure altitude",pressureAlt===null?"Unavailable":nf(pressureAlt)+" ft"),stat("Flight level",flightLevel===null?"Unavailable":"FL"+String(flightLevel).padStart(3,"0")),stat("QNH (METAR)",qnhReport?.qnh||"Unavailable"),stat("IAS",nf(d.indicatedAirspeedKt)+" kt"),stat("Ground speed",nf(d.groundSpeedKt)+" kt"),stat("Vertical speed",nf(d.verticalSpeedFpm)+" fpm"),stat("Heading",nf((d.headingTrue+360)%360)+"°"),stat("Position",Number(d.latitude).toFixed(3)+", "+Number(d.longitude).toFixed(3))]:[stat("Simulator","Not connected"),stat("Live telemetry","Unavailable")]));
+  const goChip=$("goAroundState"), goText=$("goAroundDetails");
+  if(goChip&&goText){
+    const recent=goAroundCandidate&&Date.now()-goAroundDetectedAt<180000;
+    goChip.textContent=recent?"Possible go-around detected":d?"Monitoring telemetry":"Simulator offline";
+    goChip.className="chip"+(recent?" warn":d?" ok":" warn");
+    goText.textContent=recent?"Descent-to-climb transition detected below 8,000 ft while airborne. Confirm this against aircraft state and ATC; detection is heuristic.":"Watching for a low-altitude descent followed by sustained climb while airborne. This can miss or falsely flag a go-around depending on aircraft, terrain and telemetry.";
+  }
   $("intelStatus").textContent=d?"Live SimConnect values. Flight level is derived from pressure altitude at standard pressure. METAR QNH is shown as context and is not applied to cruise flight levels.":"Connect to MSFS in Simulator link to populate this dashboard with live values.";
   const hints={"Parked":["Before taxi: verify route, ATIS/weather, checklist and clearance."],"Taxi":["Taxi: keep eyes on the simulator cockpit and airport chart; this page does not provide taxi clearances."],"Takeoff / landing roll":["Roll: monitor speed and runway awareness. No takeoff/landing guidance is issued."],"Climb":["Climb: monitor altitude, speed and vertical trend."],"Cruise":["Cruise: compare actual position and altitude with your SimBrief plan."],"Descent":["Descent: review destination weather, approach charts and arrival plan."],"Approach / descent":["Approach: use your aircraft's procedures and official simulator charts."]};
   actions.replaceChildren(...(d?(hints[efbPhase(d)]||["Flight phase is inferred from telemetry; use aircraft procedures and charts."]).map(t=>h("div",{className:"item"},t)):[h("div",{className:"empty"},"No live simulator actions until telemetry is available.")]));
