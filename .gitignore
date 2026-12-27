@@ -1,1 +1,16 @@
-# Local secrets and environment files\n.env\n.env.*\n!.env.example\n# Build and dependencies\ndist/\nbuild/\nnode_modules/\n# OS/editor files\n.DS_Store\nThumbs.db\n.vscode/\n
+# Local secrets and environment files
+.env
+.env.*
+!.env.example
+.dev.vars
+
+# Build and dependencies
+dist/
+build/
+node_modules/
+.wrangler/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/

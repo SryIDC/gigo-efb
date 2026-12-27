@@ -61,7 +61,8 @@ namespace FlightDeck.VPilotPlugin
         private void OnControllerAdded(object s, ControllerAddedEventArgs e) { Post("controller","Controller online: "+e.Callsign,e.Callsign,Freq(e.Frequency),null); }
         private void OnControllerDeleted(object s, ControllerDeletedEventArgs e) { Post("controller","Controller offline: "+e.Callsign,e.Callsign,"",null); }
         private void OnControllerFrequencyChanged(object s, ControllerFrequencyChangedEventArgs e) { Post("controller","Controller frequency changed: "+e.Callsign,e.Callsign,Freq(e.NewFrequency),null); }
-        private string Freq(int f) { return (f/1000.0).ToString("000.000",System.Globalization.CultureInfo.InvariantCulture); }
+        // vPilot may leave out the leading 1 of an airband frequency (22800 for 122.800).
+        private string Freq(int f) { if(f<100000)f+=100000; return (f/1000.0).ToString("000.000",System.Globalization.CultureInfo.InvariantCulture); }
         private void Post(string type,string message,string from,string frequency,int[] frequencies)
         {
             if(String.IsNullOrWhiteSpace(token)||token.StartsWith("PASTE_"))return;
@@ -70,6 +71,6 @@ namespace FlightDeck.VPilotPlugin
             var json="{\"type\":"+Q(type)+",\"from\":"+Q(from)+",\"to\":"+Q(callsign)+",\"frequency\":"+Q(freq)+",\"message\":"+Q(message)+",\"timestamp\":"+Q(DateTime.UtcNow.ToString("o"))+"}";
             Task.Run(async()=>{try{using(var req=new HttpRequestMessage(HttpMethod.Post,endpoint)){req.Headers.Add("X-FlightDeck-Token",token);req.Content=new StringContent(json,Encoding.UTF8,"application/json");using(var res=await http.SendAsync(req).ConfigureAwait(false)){if(!res.IsSuccessStatusCode)broker?.PostDebugMessage(Name+" bridge HTTP "+(int)res.StatusCode);}}}catch(Exception ex){broker?.PostDebugMessage(Name+" bridge unavailable: "+ex.Message);}});
         }
-        private string Q(string s){if(s==null)s="";return "\""+s.Replace("\\","\\\\").Replace("\"","\\\"").Replace("\r","").Replace("\n","\\n")+"\"";}
+        private string Q(string s){if(s==null)s="";return "\""+s.Replace("\\","\\\\").Replace("\"","\\\"").Replace("\r","").Replace("\n","\\n").Replace("\t","\\t")+"\"";}
     }
 }

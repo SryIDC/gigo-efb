@@ -12,8 +12,14 @@ const FIELDS = [
   ["SIM ON GROUND", "bool", "INT32"],
   ["ATC ID", null, "STRING32"],
   ["TITLE", null, "STRING256"],
-  ["NUMBER OF ENGINES", "number", "INT32"]
+  ["NUMBER OF ENGINES", "number", "INT32"],
+  // Keep these last: they are optional, so a simulator that rejects one only loses the tail.
+  ["PLANE ALT ABOVE GROUND", "feet", "FLOAT64"],
+  ["PLANE TOUCHDOWN NORMAL VELOCITY", "feet per second", "FLOAT64"]
 ];
+function optionalNumber(read) {
+  try { const value = read(); return Number.isFinite(value) ? value : null; } catch { return null; }
+}
 const ID = 1;
 
 function createSimBridge(publish, load = () => import("node-simconnect")) {
@@ -55,6 +61,8 @@ function createSimBridge(publish, load = () => import("node-simconnect")) {
             headingTrue: b.readFloat64(), groundSpeedKt: b.readFloat64(), indicatedAirspeedKt: b.readFloat64(),
             verticalSpeedFpm: b.readFloat64(), onGround: !!b.readInt32(), callsign: b.readString32().trim(), aircraftTitle: b.readString256().trim(), engineCount: b.readInt32()
           };
+          data.altitudeAglFt = optionalNumber(() => b.readFloat64());
+          data.touchdownFps = optionalNumber(() => b.readFloat64());
           set("connected", "Connected to MSFS.", data);
         } catch (error) { set(status.state, "Could not read simulator data: " + error.message); }
       });

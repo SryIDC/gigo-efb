@@ -23,6 +23,8 @@ contextBridge.exposeInMainWorld("flightdeckBuildInfo", {
   vpilotStart: () => ipcRenderer.invoke("flightdeck:vpilot-start"),
   vpilotStatus: () => ipcRenderer.invoke("flightdeck:vpilot-status"),
   vpilotMessages: () => ipcRenderer.invoke("flightdeck:vpilot-messages"),
+  vpilotMarkRead: () => ipcRenderer.invoke("flightdeck:vpilot-read"),
+  vpilotClear: () => ipcRenderer.invoke("flightdeck:vpilot-clear"),
   vpilotStop: () => ipcRenderer.invoke("flightdeck:vpilot-stop"),
   onVpilotEvent: callback => ipcRenderer.on("flightdeck:vpilot-event", (_event, payload) => callback(payload)),
   simConnectStatus: () => ipcRenderer.invoke("flightdeck:simconnect-status"),

@@ -93,10 +93,6 @@ input:focus,select:focus,textarea:focus{border-color:var(--accent);box-shadow:0 
 /* OpenStreetMap route map on Overview */
 .osm-route-map{position:relative;width:100%;height:clamp(300px,42vw,480px);overflow:hidden;border:1px solid var(--line);border-radius:14px;background:#111b27}
 .osm-map-canvas{width:100%;height:100%;min-height:300px;z-index:1}
-.osm-route-map .leaflet-container{font:12px/1.5 inherit;background:#101923;color:#dbe6f2}
-.osm-route-map .leaflet-control-zoom a{background:var(--surface);color:var(--text);border-color:var(--line)}
-.osm-route-map .leaflet-control-attribution{font-size:10px;background:rgba(8,11,17,.78);color:#b8c5d5}
-.osm-route-map .leaflet-control-attribution a{color:#56d4e7}
 .osm-map-credit{position:absolute;bottom:8px;left:8px;z-index:500;background:rgba(8,11,17,.78);color:#b8c5d5;padding:4px 7px;border-radius:5px;font-size:10px;pointer-events:none}
 
 /* VATSIM events responsive multi-column layout */
@@ -349,3 +345,11 @@ code,.mono{font-variant-numeric:tabular-nums}
 
 .vpilot-frequency-column{display:grid;grid-template-columns:72px minmax(100px,150px) minmax(100px,130px) 1fr;gap:12px;padding:8px 16px;color:var(--muted);font-size:10px;font-weight:700;letter-spacing:.08em;border-bottom:1px solid var(--line)}
 @media(max-width:700px){.vpilot-frequency-column{grid-template-columns:54px 1fr 90px}.vpilot-frequency-column span:last-child{display:none}}
+.vpilot-message{display:grid;grid-template-columns:72px minmax(100px,150px) minmax(100px,130px) 1fr;gap:12px;align-items:start;font-size:13px}
+.vpilot-message small{display:block;font-size:10px}
+.vpilot-connect-row label{display:flex;align-items:center;gap:8px;margin-top:8px;font-size:12px}
+.nav-badge{margin-left:auto;min-width:18px;padding:1px 5px;border-radius:99px;background:var(--accent);color:#07131a;font-size:10px;font-weight:800;text-align:center}
+@media(max-width:700px){.vpilot-message{grid-template-columns:54px 1fr 90px}.vpilot-message-text{grid-column:1/-1}}
+#page-taxi .taxi-hud-card.alert{border-color:var(--amber)}
+#page-taxi .taxi-hud-card.alert #taxiHudNext{color:var(--amber)}
+#page-taxi .maplibregl-ctrl-group button .maplibregl-ctrl-icon{filter:invert(1)}

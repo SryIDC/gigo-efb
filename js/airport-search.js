@@ -1,18 +1,24 @@
-import airports from "./data/airports.js";
+import { loadAirports } from "./ui.js";
 
-const airportRows = Object.entries(airports).map(([icao, data]) => ({
-  icao, name: data?.[2] || "Airport", region: String(data?.[3] || "").replaceAll("_", " "),
-})).filter(a => /^[A-Z]{4}$/.test(a.icao));
-
-// Keep keystroke filtering scoped to likely airport matches instead of scanning the
-// full 20k+ airport dataset on every input event.
-const airportIndex = new Map();
-for (const airport of airportRows) {
-  for (const key of [airport.icao[0], airport.name[0]?.toUpperCase(), airport.region[0]?.toUpperCase()]) {
-    if (!key) continue;
-    if (!airportIndex.has(key)) airportIndex.set(key, new Set());
-    airportIndex.get(key).add(airport);
-  }
+// First letter of the code and of each word in the name and region, to the airports that have it.
+// Built the first time an airport field is used.
+let indexTask = null;
+function airportIndex() {
+  indexTask ??= loadAirports().then(airports => {
+    const index = new Map();
+    for (const [icao, data] of Object.entries(airports)) {
+      if (!/^[A-Z]{4}$/.test(icao)) continue;
+      const name = data?.[2] || "Airport", region = String(data?.[3] || "").replaceAll("_", " ");
+      const words = `${name} ${region}`.toUpperCase().split(/[\s/.,()-]+/).filter(Boolean);
+      const airport = { icao, name, region, words };
+      for (const key of new Set([icao[0], ...words.map(w => w[0])])) {
+        if (!index.has(key)) index.set(key, []);
+        index.get(key).push(airport);
+      }
+    }
+    return index;
+  }).catch(error => { indexTask = null; throw error; });
+  return indexTask;
 }
 
 export function initAirportSearch() {
@@ -38,25 +44,28 @@ export function initAirportSearch() {
     let active = -1, timer = 0, lastAutoSearch = "";
 
     const close = () => { list.hidden = true; input.setAttribute("aria-expanded", "false"); active = -1; };
-    const results = query => {
+    const results = async query => {
       const q = query.trim().toUpperCase();
-      if (!q) return [];
-      const pool = airportIndex.get(q[0]) || new Set();
-      return [...pool].filter(a => a.icao.startsWith(q) || a.name.toUpperCase().startsWith(q) || a.region.toUpperCase().startsWith(q) || a.name.toUpperCase().split(/\\s+/).some(word => word.startsWith(q)))
-        .sort((a,b) => (a.icao.startsWith(q) ? 0 : 1) - (b.icao.startsWith(q) ? 0 : 1))
-        .slice(0, 7);
+      const pool = (await airportIndex()).get(q[0]) || [];
+      const rank = a => (a.icao.startsWith(q) ? 0 : a.words[0].startsWith(q) ? 1 : 2);
+      return pool.filter(a => a.icao.startsWith(q) || a.words.some(word => word.startsWith(q))).sort((a, b) => rank(a) - rank(b)).slice(0, 7);
     };
     const choose = airport => {
       input.value = airport.icao;
       input.dispatchEvent(new Event("input", {bubbles:true}));
+      // This is the search, so the one the typing delay would start is not needed.
+      clearTimeout(timer); lastAutoSearch = airport.icao;
       input.dispatchEvent(new Event("change", {bubbles:true}));
       close();
       if (input.id === "wxIcao") input.form?.requestSubmit();
     };
-    const render = () => {
+    const render = async () => {
       const q = input.value.trim();
       if (q.length < 1) { close(); return; }
-      const matches = results(q);
+      let matches;
+      try { matches = await results(q); } catch { return; }
+      if (input.value.trim() !== q || document.activeElement !== input) return; // typed on, or left the field
+      active = -1;
       list.replaceChildren();
       if (!matches.length) {
         const empty = document.createElement("div"); empty.className = "airport-search-status"; empty.textContent = "No matching airport found"; list.append(empty);
@@ -88,8 +97,8 @@ export function initAirportSearch() {
     });
     search.addEventListener("click", () => {
       const code = input.value.trim().toUpperCase();
-      if (/^[A-Z]{4}$/.test(code)) { clearTimeout(timer); runSearch(true); }
-      else { render(); input.focus(); }
+      if (/^[A-Z]{4}$/.test(code)) { clearTimeout(timer); runSearch(); }
+      else { input.focus(); render(); }
     });
     input.addEventListener("keydown", e => {
       const rows = [...list.querySelectorAll(".airport-suggestion")];

@@ -1,5 +1,5 @@
 import { distanceNm, greatCircle, schedule, progress, frequencies, registration } from "./radar-data.js";
-import { loadVatGlassesDataset, buildOnlineSectorFeatures } from "./vatglasses.js";
+import { loadAirports, loadMapLibrary } from "./ui.js";
 
 const $ = id => document.getElementById(id);
 function h(tag, props = {}, ...children) {
@@ -14,16 +14,6 @@ const feature = (type, coordinates, properties = {}) => ({ type: "Feature", geom
 let map, api, airports = {}, airlines = {}, feed = null, transceivers = [], selected = "", follow = false, timer, busy = false, mapReady = false;
 const trails = new Map();
 let own = null, ownTrail = [], planned = [], followOwn = false;
-let vgDataset = null, vgEnabled = true, vgFlightLevel = 250, vgSectorCache = [], vgLoadTask = null;
-
-function loadScript(src) {
-  return new Promise((resolve, reject) => {
-    if (window.maplibregl) return resolve();
-    const script = h("script", { src, onload: resolve, onerror: reject });
-    document.head.append(h("link", { rel: "stylesheet", href: "vendor/maplibre-gl.css" }), script);
-  });
-}
-
 function planeImage(color) {
   const size = 48, c = h("canvas", { width: size, height: size }), g = c.getContext("2d");
   g.translate(size / 2, size / 2);
@@ -37,17 +27,15 @@ function planeImage(color) {
 }
 
 async function createMap() {
-  await loadScript("vendor/maplibre-gl.js");
+  await loadMapLibrary();
   map = new window.maplibregl.Map({ container: "radarMap", style: STYLE, center: [30, 30], zoom: 2, attributionControl: { compact: true, customAttribution: "Live traffic: VATSIM" } });
   map.addControl(new window.maplibregl.NavigationControl({ showCompass: false }), "bottom-right");
   map.on("error", () => { if (!mapReady) status("The base map could not be loaded. Check your connection."); });
   map.on("load", () => {
     map.addImage("plane", planeImage("#f5d062"));
     map.addImage("plane-on", planeImage("#5cd6e8"));
-    for (const id of ["plan", "route", "trail", "atc", "traffic", "owntrail", "own", "vg-sectors"]) map.addSource(id, { type: "geojson", data: collection([]) });
+    for (const id of ["plan", "route", "trail", "atc", "traffic", "owntrail", "own"]) map.addSource(id, { type: "geojson", data: collection([]) });
     map.addImage("plane-own", planeImage("#ff7a90"));
-    map.addLayer({ id: "vg-fill", type: "fill", source: "vg-sectors", paint: { "fill-color": ["get", "colour"], "fill-opacity": 0.16 } });
-    map.addLayer({ id: "vg-outline", type: "line", source: "vg-sectors", paint: { "line-color": ["get", "colour"], "line-width": 2, "line-opacity": 0.9 } });
     map.addLayer({ id: "plan", type: "line", source: "plan", paint: { "line-color": "#f5bd62", "line-width": 1.5 } });
     map.addLayer({ id: "route", type: "line", source: "route", paint: { "line-color": "#8b99ac", "line-width": 1.5, "line-dasharray": [2, 2] } });
     map.addLayer({ id: "trail", type: "line", source: "trail", paint: { "line-color": "#5fd6a0", "line-width": 2.5 } });
@@ -57,7 +45,6 @@ async function createMap() {
       "icon-size": ["interpolate", ["linear"], ["zoom"], 2, 0.32, 6, 0.55, 10, 0.8], "icon-allow-overlap": true, "icon-ignore-placement": true } });
     map.addLayer({ id: "owntrail", type: "line", source: "owntrail", paint: { "line-color": "#ff7a90", "line-width": 2.5 } });
     map.addLayer({ id: "own", type: "symbol", source: "own", layout: { "icon-image": "plane-own", "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map", "icon-size": 0.8, "icon-allow-overlap": true, "icon-ignore-placement": true } });
-    map.on("click", "vg-outline", e => { const p = e.features?.[0]?.properties || {}; new window.maplibregl.Popup().setLngLat(e.lngLat).setHTML(`<strong>${String(p.sector || "Sector").replace(/[&<>"]/g, "")}</strong><br>${String(p.owner || "Unmatched / unassigned").replace(/[&<>"]/g, "")}<br>${String(p.callsign || "No online controller").replace(/[&<>"]/g, "")} · ${String(p.frequency || "Frequency unavailable").replace(/[&<>"]/g, "")}<br>FL${p.minFL ?? "—"}–FL${p.maxFL ?? "—"}`).addTo(map); });
     map.on("click", "traffic", e => select(e.features[0].properties.callsign));
     map.on("click", "atc", e => {
       const p = e.features[0].properties;
@@ -107,7 +94,6 @@ function draw() {
   const radios = new Map(transceivers.map(t => [t.callsign, t.transceivers?.[0]]));
   map.getSource("atc").setData(collection(feed.controllers.filter(c => c.facility > 0 && radios.get(c.callsign))
     .map(c => feature("Point", [radios.get(c.callsign).lonDeg, radios.get(c.callsign).latDeg], { callsign: c.callsign, frequency: c.frequency }))));
-  map.getSource("vg-sectors").setData(collection(vgSectorCache));
   const p = feed.pilots.find(x => x.callsign === selected);
   const dep = p && airports[p.flight_plan?.departure], arr = p && airports[p.flight_plan?.arrival];
   map.getSource("route").setData(collection(dep && arr ? [feature("LineString", greatCircle(dep, arr))] : []));
@@ -199,7 +185,7 @@ function search(query) {
   status(`Nothing online matches ${q}.`);
 }
 
-function unwrap(points) {
+export function unwrap(points) {
   const line = [];
   for (const [lon, lat] of points) line.push([line.length ? lon + 360 * Math.round((line.at(-1)[0] - lon) / 360) : lon, lat]);
   return line;
@@ -233,7 +219,7 @@ export async function startRadar(request) {
   api = request;
   if (!map) {
     try {
-      [airports, airlines] = await Promise.all([import("./data/airports.js").then(m => m.default), import("./data/airlines.js").then(m => m.default)]);
+      [airports, airlines] = await Promise.all([loadAirports(), import("./data/airlines.js").then(m => m.default)]);
       await createMap();
     } catch { status("The map could not start on this device."); }
     $("radarMine").onclick = () => {
@@ -244,10 +230,13 @@ export async function startRadar(request) {
     };
     $("radarSearch").onsubmit = e => { e.preventDefault(); search($("radarQuery").value); };
   }
-  map?.resize();
   stopRadar();
+  const mine = ++session;
+  map?.resize();
   await refresh();
+  if (mine !== session) return; // the page was left, or opened again, while this was loading
   // The feed is regenerated every 15 seconds.
   timer = setInterval(() => { if (!document.hidden) refresh(); }, 15000);
 }
-export function stopRadar() { clearInterval(timer); }
+let session = 0;
+export function stopRadar() { session++; clearInterval(timer); }

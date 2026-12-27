@@ -3,8 +3,9 @@ const { spawn } = require("node:child_process");
 const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
 const { createSimBridge } = require("./sim.cjs");
-const vpilotBridge = require("./vpilot-bridge.cjs");
+const { createVpilotBridge, loadToken } = require("./vpilot-bridge.cjs");
 const fs = require("node:fs");
+const { fileURLToPath } = require("node:url");
 
 const OAUTH_PROTOCOL = "flightdeck";
 let mainWindow = null;
@@ -91,7 +92,7 @@ ipcMain.handle("flightdeck:custom-app-choose", async () => {
 });
 ipcMain.handle("flightdeck:custom-app-launch", async (_event, file) => {
   if (typeof file !== "string" || !path.isAbsolute(file) || !fs.existsSync(file)) return { error: "Choose a valid app path first." };
-  if (!/\\.(exe|lnk|bat|cmd)$/i.test(file)) return { error: "Only executable files and Windows shortcuts can be launched." };
+  if (!/\.(exe|lnk|bat|cmd)$/i.test(file)) return { error: "Only executable files and Windows shortcuts can be launched." };
   const error = await shell.openPath(file); return error ? { error } : { ok: true };
 });
 ipcMain.handle("flightdeck:app-launch", async (_event, key) => {
@@ -153,34 +154,43 @@ ipcMain.handle("flightdeck:update-install", () => { if (app.isPackaged) autoUpda
 
 
 // MSFS SimConnect telemetry for the user's own aircraft.
+const sendToApp = (channel, payload) => { if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send(channel, payload); };
 const simBridge = createSimBridge(status => {
-  if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("flightdeck:simconnect-status", status);
+  sendToApp("flightdeck:simconnect-status", status);
+  // MSFS was closed or restarted: keep looking for it until the user disconnects.
+  if (!status.connected && status.state !== "connecting") scheduleSimConnectRetry();
 });
-ipcMain.handle("flightdeck:vpilot-start", () => vpilotBridge.start(payload => { if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("flightdeck:vpilot-event",payload); }));
+const vpilotBridge = createVpilotBridge({
+  token: loadToken(path.join(app.getPath("userData"), "vpilot-token")),
+  configFile: path.join(app.getPath("appData"), "FLIGHTDECK", "vpilot-bridge.ini")
+});
+ipcMain.handle("flightdeck:vpilot-start", () => vpilotBridge.start(payload => sendToApp("flightdeck:vpilot-event", payload)));
+ipcMain.handle("flightdeck:vpilot-read", () => vpilotBridge.markRead());
+ipcMain.handle("flightdeck:vpilot-clear", () => vpilotBridge.clear());
 ipcMain.handle("flightdeck:vpilot-status", () => vpilotBridge.status());
 ipcMain.handle("flightdeck:vpilot-messages", () => vpilotBridge.list());
 ipcMain.handle("flightdeck:vpilot-stop", () => vpilotBridge.stop());
 ipcMain.handle("flightdeck:simconnect-status", () => simBridge.status());
-ipcMain.handle("flightdeck:simconnect-connect", () => simBridge.connect());
-ipcMain.handle("flightdeck:simconnect-disconnect", () => simBridge.disconnect());
 
-// Auto-connect at EFB launch and retry while MSFS is starting/loading.
+// Auto-connect at EFB launch and retry while MSFS is closed, starting or loading.
+// Disconnecting by hand switches this off until the next manual connect.
 let simAutoConnect = true;
 let simRetryTimer = null;
-function scheduleSimConnectRetry(delay = 8000) {
+function scheduleSimConnectRetry(delay = 12000) {
   if (!simAutoConnect || simRetryTimer) return;
-  simRetryTimer = setTimeout(async () => {
+  simRetryTimer = setTimeout(() => {
     simRetryTimer = null;
-    const state = simBridge.status();
-    if (state.connected || state.state === "connecting") return;
-    await simBridge.connect();
-    if (!simBridge.status().connected) scheduleSimConnectRetry(12000);
+    if (simAutoConnect && !simBridge.status().connected) simBridge.connect();
   }, delay);
 }
-app.whenReady().then(() => scheduleSimConnectRetry(2500));
+function setSimAutoConnect(enabled) {
+  simAutoConnect = enabled;
+  clearTimeout(simRetryTimer); simRetryTimer = null;
+}
+ipcMain.handle("flightdeck:simconnect-connect", () => { setSimAutoConnect(true); return simBridge.connect(); });
+ipcMain.handle("flightdeck:simconnect-disconnect", () => { setSimAutoConnect(false); return simBridge.disconnect(); });
 ipcMain.handle("flightdeck:simconnect-auto", (_event, enabled) => {
-  simAutoConnect = enabled !== false;
-  if (!simAutoConnect && simRetryTimer) { clearTimeout(simRetryTimer); simRetryTimer = null; }
+  setSimAutoConnect(enabled !== false);
   if (simAutoConnect && !simBridge.status().connected) scheduleSimConnectRetry(1000);
   return { enabled: simAutoConnect };
 });
@@ -238,6 +248,12 @@ ipcMain.handle("flightdeck:scenery-cache-export", async (_event, icao) => {
 });
 ipcMain.handle("flightdeck:scenery-extract", (_event, icao) => sceneryEngine.extract(icao));
 
+const APP_ROOT = path.join(__dirname, "..");
+/** True only for this app's own pages, not for any other file on the PC. */
+function isAppPage(url) {
+  try { return url.startsWith("file:") && !path.relative(APP_ROOT, fileURLToPath(url)).startsWith("..") && !path.isAbsolute(path.relative(APP_ROOT, fileURLToPath(url))); }
+  catch { return false; }
+}
 function createWindow(openAuth = false) {
   mainWindow = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620,
@@ -254,7 +270,7 @@ function createWindow(openAuth = false) {
   });
   // Only local app pages may load in the window, which holds the preload bridge.
   mainWindow.webContents.on("will-navigate", (event, url) => {
-    if (url.startsWith("file://")) return;
+    if (isAppPage(url)) return;
     event.preventDefault();
     if (url.startsWith("https://")) shell.openExternal(url);
   });
@@ -273,7 +289,7 @@ function setupAutoUpdates() {
   autoUpdater.on("update-available", async info => {
     latestBuildVersion = info.version; broadcastBuildInfo();
     const choice = await dialog.showMessageBox({ type: "info", buttons: ["Download update", "Later"], defaultId: 0, cancelId: 1, title: "Flight EFB update available", message: "Version " + info.version + " is available. Download and install it now?" });
-    if (choice.response === 0) autoUpdater.downloadUpdate();
+    if (choice.response === 0) autoUpdater.downloadUpdate().catch(error => dialog.showErrorBox("Update download failed", error.message));
   });
   autoUpdater.on("update-downloaded", async info => {
     latestBuildVersion = info.version;
@@ -282,7 +298,7 @@ function setupAutoUpdates() {
   });
   autoUpdater.on("update-not-available", info => { latestBuildVersion = info.version; broadcastBuildInfo(); });
   autoUpdater.on("error", err => console.warn("Flight EFB updater:", err.message));
-  autoUpdater.checkForUpdates();
+  autoUpdater.checkForUpdates().catch(() => {}); // reported by the "error" handler above
 }
 
 const gotLock = app.requestSingleInstanceLock();
@@ -291,8 +307,9 @@ else {
   app.whenReady().then(() => {
     createWindow(Boolean(pendingOAuthUrl));
     setupAutoUpdates();
+    scheduleSimConnectRetry(2500);
     app.on("activate", () => { if (BrowserWindow.getAllWindows().length === 0) createWindow(); });
   });
 }
-app.on("will-quit", () => simBridge.disconnect());
+app.on("will-quit", () => { setSimAutoConnect(false); simBridge.disconnect(); vpilotBridge.stop(); });
 app.on("window-all-closed", () => { if (process.platform !== "darwin") app.quit(); });
