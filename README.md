@@ -1,13 +1,19 @@
 # Flight EFB
 
-A personal, modern Electronic Flight Bag-style workspace for Microsoft Flight Simulator 2024. The visual direction is inspired by professional aviation EFB workflows (including EFBX-like ergonomics), with an original interface and styling.
+A personal, modern Electronic Flight Bag-style workspace for Microsoft Flight Simulator 2024. It looks and works like a cockpit tablet: a home screen with apps, a home button, a status bar, notifications and a control centre. All artwork is original.
 
 ## Run
 - **Windows desktop app:** `npm install && npm start`
 - **Web (Cloudflare Worker):** `npx wrangler dev`
 - **Tests:** `npm test`
+- **vPilot plugin on its own:** `npm run plugin` (`npm start` and `npm run dist` build it too)
 
 Opening `index.html` straight from disk no longer works: browsers block JavaScript modules on `file://`.
+
+## Using the tablet
+- **Home button:** once for the home screen, twice for recent apps. In small windows, or with the frame off, it is the bar at the bottom.
+- **Status bar:** simulator link, notifications, control centre (internet, simulator, vPilot, voices, brightness, volume, night filter, full screen, lock) and Settings.
+- **Settings → Appearance:** accent colour, wallpaper (follows the time of day), tablet frame, which clock comes first.
 
 ## Features
 - SimBrief import by Pilot ID or username: route, fuel, weights, times, navigation log and route plot
@@ -16,16 +22,17 @@ Opening `index.html` straight from disk no longer works: browsers block JavaScri
 - Checklists matched to the flight's aircraft (condensed simulator versions, not manufacturer documents)
 - Navigraph Charts and VATSIM Radar in their own windows; MSFS 2024, ChasePlane and vPilot launchers (desktop)
 - Airport moving map: taxiways, holding points and stands read from the scenery installed in your simulator (OpenStreetMap without it), drawn to scale, with your aircraft and nearby traffic
-- Taxi guidance: type, paste or load a clearance from vPilot; turns, holding points and runway crossings with distances, metres off the centreline, and spoken runway alerts
+- Taxi guidance: type, paste or load a clearance from vPilot; turns, holding points and runway crossings with distances, metres off the centreline, spoken runway alerts, a neon route line and metres to go at the stand
+- Controller zones: name and frequency, on screen or spoken, when you enter the airspace of an online VATSIM controller (off until switched on in Settings)
 - Landing and takeoff monitor: touchdown rate, bounces, quality score and spoken results, plus go-around detection
-- vPilot inbox: text radio, private messages, broadcasts and SELCAL (desktop, needs the [plugin](electron/vpilot-plugin/README.md))
+- Messages: vPilot text radio, private messages, broadcasts and SELCAL, with replies (desktop; the app installs its [plugin](electron/vpilot-plugin/README.md) into vPilot)
 - VATSIM events with reminders and optional Discord posts
 - Pre-flight readiness, ATC scratchpad, logbook, GSX remote panel
 - Desktop: MSFS SimConnect telemetry with your aircraft on the radar, and Navigraph Simlink launch/status
 - VATSIM Connect sign-in
 
 ## Simulator link (desktop)
-Start MSFS, open **Simulator link** and choose **Connect to MSFS**. The connection is read only and local. Simlink is Navigraph's own app; moving-map position in Navigraph Charts needs an eligible subscription.
+Start MSFS, open **Sim Link** and choose **Connect to MSFS**. The connection is read only and local. Simlink is Navigraph's own app; moving-map position in Navigraph Charts needs an eligible subscription.
 
 ## VATSIM sign-in setup
 Traffic on the radar is public and needs no sign-in. To enable **Connect VATSIM ID**:
@@ -35,14 +42,16 @@ Traffic on the radar is public and needs no sign-in. To enable **Connect VATSIM 
 
 The session is a signed cookie, so no database is needed. Never ship the client secret in the desktop app.
 
-Data: VATSIM data feed, OpenFreeMap / OpenStreetMap, [mwgg/Airports](https://github.com/mwgg/Airports), [OpenFlights](https://openflights.org/data) airlines, Planespotters.net photos.
+Data: VATSIM data feed, OpenFreeMap / OpenStreetMap, [mwgg/Airports](https://github.com/mwgg/Airports), [OpenFlights](https://openflights.org/data) airlines, Planespotters.net photos. Controller boundaries: [VAT-Spy Data Project](https://github.com/vatsimnetwork/vatspy-data-project) and [SimAware TRACON Project](https://github.com/vatsimnetwork/simaware-tracon-project), CC BY-SA 4.0. Typeface: Inter, SIL Open Font License.
 
 ## Layout
-- `index.html`, `app.css`, `js/app.js`: the app
+- `index.html`, `app.css`, `js/app.js`: the apps and their contents. Each `section.page` is one app
+- `js/tablet.js`, `tablet.css`: the tablet around them. `js/apps.js`: app names and icons. `js/wallpaper.js`: the sky
 - `js/taxi.js`: moving map page. `js/taxi-route.js`: clearances and routing. `js/taxi-alerts.js`: callouts
 - `js/sim-airport.js`, `electron/sim-facilities.cjs`: the simulator's airport layout. `js/geo.js`: WGS84 geometry
 - `js/flight-monitor.js`: takeoff, landing and go-around detection
-- `js/vpilot.js`, `electron/vpilot-bridge.cjs`: vPilot inbox, and the local receiver behind it
+- `js/vpilot.js`, `electron/vpilot-bridge.cjs`: vPilot messages, and the local link behind them. `electron/vpilot-install.cjs`, `electron/vpilot-plugin/`: the plugin and its installer
+- `js/atc-zones.js`, `js/atc-callouts.js`: which controller you are with, and the callouts
 - `js/ui.js`: helpers shared by the pages. The map library and airport list load from here when first needed
 - `lib/upstream.mjs`: SimBrief, weather, events and VATSIM requests, used by `worker.js`, `functions/` and Electron
 

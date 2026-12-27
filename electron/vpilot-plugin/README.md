@@ -1,25 +1,24 @@
-# FLIGHTDECK vPilot plugin (initial integration package)
+# vPilot bridge plugin
 
-This is the vPilot-side C# plugin that forwards real vPilot IBroker events to FLIGHTDECK's local Electron receiver.
-
-## Events currently relayed
-- network connect/disconnect
-- incoming private messages
-- incoming text radio messages (frequency supplied by vPilot event)
-- broadcast messages and SELCAL alerts
-- controller added/removed/frequency changed notices
-
-## Build
-vPilot plugins run inside vPilot's .NET Framework host. Install Visual Studio Build Tools / .NET Framework 4.8 targeting pack.
-Set environment variable VPILOT_PLUGIN_SDK to the path of the SDK assembly from your installed vPilot, e.g. RossCarlson.Vatsim.Vpilot.Plugins.dll.
-From this directory run: dotnet build -c Release
-
-Do not redistribute vPilot's SDK DLL. Build against your locally installed copy.
+Passes vPilot's messages to the desktop app, and sends the replies typed there.
 
 ## Install
-1. Start FLIGHTDECK desktop, open vPilot messages and choose Start bridge. This writes the endpoint and token to %AppData%\FLIGHTDECK\vpilot-bridge.ini for you. The token stays the same, so this is needed once.
-2. Copy bin\Release\FLIGHTDECK.vPilotBridge.dll into vPilot's Plugins folder (create it if needed).
-3. Restart vPilot, connect to VATSIM, then check FLIGHTDECK inbox and vPilot plugin debug messages.
+1. In the desktop app, open **vPilot messages** and choose **Install plugin in vPilot**. If vPilot is not found, the app asks where `vPilot.exe` is.
+2. Restart vPilot if it was open.
 
-## Limitations
-This relay sends data only; it does not yet provide bidirectional send commands, full live COM1/COM2 ownship state, or a packaged one-click installer. Radio message event frequencies are provided by vPilot; controller frequency changes are relayed as status cards. Validate exact frequency unit against your vPilot SDK version before flight use.
+The app copies `FLIGHTDECK.vPilotBridge.dll` into vPilot's `Plugins` folder and writes the settings to `%AppData%\FLIGHTDECK\vpilot-bridge.ini`. There is nothing to copy or paste.
+
+## What it passes on
+Private messages, text radio, broadcasts, SELCAL alerts, and controllers coming online, going offline or changing frequency. While the app is closed, the last 200 are kept and delivered when it opens.
+
+Replies are sent only when you press **Send** in the app. An empty "To" sends on the frequency your radio transmits on.
+
+## If nothing arrives
+- The status chip says **Waiting for vPilot**: restart vPilot. In vPilot, type `/dbgwin` to open its debug window and look for "Flight EFB bridge".
+- **Repair** appears: another add-on left `RossCarlson.Vatsim.Vpilot.Plugins.dll` in the `Plugins` folder, which stops plugins from loading.
+- Only one copy of the app can use port 38741.
+
+## Build
+`npm run plugin` builds it with the C# compiler that is part of Windows. Releases build it the same way, and `npm start` does so when the source has changed. `sdk-stub/` describes the part of vPilot's interface that is used, so vPilot itself is not needed and none of its files are included.
+
+Everything stays on this PC: the plugin only talks to 127.0.0.1, and each request carries a token.

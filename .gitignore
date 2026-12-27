@@ -10,6 +10,9 @@ build/
 node_modules/
 .wrangler/
 
+# Built from source by scripts/build-vpilot-plugin.cjs
+electron/vpilot-plugin/bin/
+
 # OS/editor files
 .DS_Store
 Thumbs.db

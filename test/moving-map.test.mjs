@@ -3,8 +3,8 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { createRequire } from "node:module";
 import { move, distanceM, bearing, turnAngle, metresPerDegree, pointOnLine, runwayFrame, onRunway } from "../js/geo.js";
-import { calibrate, buildSimAirport, standLabel, adoptNames } from "../js/sim-airport.js";
-import { parseClearance, clearanceFromMessage, planTaxiRoute, taxiProgress, surfaceAt, buildTaxiGraph } from "../js/taxi-route.js";
+import { calibrate, buildSimAirport, standLabel, matchNames, useNames } from "../js/sim-airport.js";
+import { parseClearance, clearanceFromMessage, planTaxiRoute, taxiProgress, surfaceAt, buildTaxiGraph, surfaceFeatures, standAhead, findStands } from "../js/taxi-route.js";
 import { createTaxiAlerts, runwayRemaining } from "../js/taxi-alerts.js";
 import { simLayout, ORIGIN, place } from "./sim-layout.mjs";
 const require = createRequire(import.meta.url);
@@ -206,10 +206,28 @@ test("simulator bridge streams position and traffic only while the map is open",
   bridge.disconnect(); await assert.rejects(bridge.airport("VOMM"), /not connected/);
 });
 
-test("unnamed taxiways take a mapped name only where one clearly runs along them", () => {
-  const layout = simLayout(); layout.names[1] = "";
-  const airport = buildSimAirport(layout), way = (ref, points) => ({ type: "Feature", properties: { aeroway: "taxiway", ref, width: 20 }, geometry: { type: "LineString", coordinates: points.map(p => place(...p)) } });
-  assert.match(planTaxiRoute(airport.graph, parseClearance("K A B 07"), place(700, -440)).error, /Taxiway A/);
-  assert.equal(adoptNames(airport, buildTaxiGraph([way("A", [[-1500, -203], [1500, -203]]), way("Q", [[700, -100], [700, -600]])])), 7);
-  assert.equal(planTaxiRoute(airport.graph, parseClearance("K A B 07"), place(700, -440)).error, undefined);
+const way = (ref, points) => ({ type: "Feature", properties: { aeroway: "taxiway", ref, width: 20 }, geometry: { type: "LineString", coordinates: points.map(p => place(...p)) } });
+test("real taxiway and stand names replace made-up ones only where they clearly match", () => {
+  const layout = simLayout(); layout.names[1] = ""; layout.names[3] = "TA"; // A is unnamed, K has a made-up name
+  const airport = buildSimAirport(layout), route = text => planTaxiRoute(airport.graph, parseClearance(text), place(700, -440));
+  assert.match(route("K A B 07").error, /Taxiway K/);
+  const osm = buildTaxiGraph([way("A", [[-1500, -203], [1500, -203]]), way("K", [[702, -200], [702, -500]]), way("Q", [[700, 300], [700, 600]]), { type: "Feature", properties: { aeroway: "parking_position", ref: "31" }, geometry: { type: "Point", coordinates: place(702, -543) } }]);
+  assert.deepEqual(matchNames(airport, osm), { unnamed: 7, different: 3 }); // seven pieces of A; two of K and one stand
+  useNames(airport, true);
+  assert.equal(route("K A B 07").error, undefined); assert.equal(findStands(airport.graph, "31").length, 1);
+  useNames(airport, false);
+  assert.equal(route("TA A B 07").error, undefined); assert.equal(findStands(airport.graph, "A12").length, 1);
+});
+test("mapped stand lines give the exact lead-in and stopping point", () => {
+  const p = (x, y) => { const [lon, lat] = place(x, y); return { lon, lat }; }, line = (id, tags, points) => ({ type: "way", id, tags, geometry: points.map(q => p(...q)) });
+  // Drawn from the stand towards the taxiway on purpose. The bare point beside it is the less exact copy.
+  const graph = buildTaxiGraph(surfaceFeatures([line(1, { aeroway: "taxiway", ref: "K" }, [[0, 0], [100, 0], [200, 0]]), line(2, { aeroway: "parking_position", ref: "31" }, [[100, 60], [100, 20], [100, 0]]), { type: "node", id: 3, ...p(103, 70), tags: { aeroway: "gate", ref: "31" } }]));
+  assert.equal(graph.stands.length, 1);
+  near(distanceM(graph.stands[0].coord, place(100, 60)), 0, 0.05); near(turnAngle(graph.stands[0].heading, 0), 0, 0.1);
+  const route = planTaxiRoute(graph, parseClearance("K stand 31"), { coord: place(0, 0), heading: 90 });
+  near(route.lengthM, 160, 0.3); near(distanceM(route.line.at(-1), place(100, 60)), 0, 0.05);
+  const g = standAhead(graph, place(101.2, 40), 0);
+  near(g.toGoM, 20, 0.05); near(g.side, 1.2, 0.05); assert.equal(g.stand.label, "31");
+  assert.equal(standAhead(graph, place(101, 40), 180), null, "facing away is not parking");
+  assert.equal(standAhead(graph, place(115, 40), 0), null, "a neighbouring stand is not this one");
 });

@@ -120,14 +120,16 @@ function drawnFeatures(graph, extras) {
   return features;
 }
 /**
- * Some sceneries leave taxiways unnamed. Takes the name of the mapped taxiway that runs along
- * the same line, and nothing where there is any doubt. Returns how many pieces were named.
+ * Sceneries leave taxiways unnamed or give them made-up names, while controllers use the real
+ * ones. Finds the mapped name of each taxiway and stand, only where exactly one clearly lies on
+ * the same line. Returns how many were unnamed and how many differ.
  */
-export function adoptNames(airport, mapped) {
-  const { nodes, edges } = airport.graph, known = mapped.edges.filter(e => !e.runway && e.name && e.name.length <= 4);
-  let count = 0;
+export function matchNames(airport, mapped) {
+  const { nodes, edges, stands } = airport.graph, known = mapped.edges.filter(e => !e.runway && e.name && e.name.length <= 4);
+  const count = { unnamed: 0, different: 0 };
+  const note = (item, sim, real) => { item.sim = sim; item.real = real; if (!sim) count.unnamed++; else if (cleanLabel(sim) !== cleanLabel(real)) count.different++; };
   for (const e of edges) {
-    if (e.runway || e.name || e.kind !== "taxi" || e.length < 15) continue;
+    if (e.runway || e.kind !== "taxi" || e.length < 15) continue;
     const a = nodes[e.a].coord, b = nodes[e.b].coord, middle = [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2], found = new Set();
     for (const m of known) {
       const p = mapped.nodes[m.a].coord, q = mapped.nodes[m.b].coord;
@@ -135,11 +137,19 @@ export function adoptNames(airport, mapped) {
       const angle = Math.abs(turnAngle(m.bearing, e.bearing));
       if (angle < 20 || angle > 160) found.add(m.name);
     }
-    if (found.size !== 1) continue;
-    e.name = [...found][0]; e.labels = new Set([cleanLabel(e.name)]); count++;
+    if (found.size === 1) note(e, e.name, [...found][0]);
   }
-  if (count) airport.features = drawnFeatures(airport.graph, airport.extras);
+  for (const s of stands) {
+    const near = mapped.stands.filter(m => m.label && distanceM(m.coord, s.coord) < 12), names = new Set(near.map(m => cleanLabel(m.label)));
+    if (names.size === 1) note(s, s.label, near[0].label);
+  }
   return count;
+}
+/** Shows real names or the scenery's own. Either one fills in where the other has none. */
+export function useNames(airport, real) {
+  for (const e of airport.graph.edges) if (e.real) { e.name = real ? e.real : e.sim || e.real; e.labels = new Set([cleanLabel(e.name)]); }
+  for (const s of airport.graph.stands) if (s.real) s.label = real ? s.real : s.sim || s.real;
+  airport.features = drawnFeatures(airport.graph, airport.extras);
 }
 
 /** Largest difference between two sources over the runways they share, in metres. */

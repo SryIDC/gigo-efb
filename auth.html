@@ -2,22 +2,28 @@
 <html lang="en">
 <head>
 <meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="theme-color" content="#10151d"><title>Flight EFB — Account</title>
+<meta name="theme-color" content="#000000"><title>Flight EFB — Account</title>
+<link rel="stylesheet" href="tablet.css">
 <style>
-:root{color-scheme:dark;--bg:#080b11;--panel:#10151f;--panel2:#171e2a;--line:#222c3b;--text:#eef3f9;--muted:#8b99ac;--accent:#5cd6e8;--green:#70d7a3;--red:#f17c83}
-*{box-sizing:border-box}body{margin:0;min-height:100vh;background:radial-gradient(ellipse at 20% 15%,#17303b 0,transparent 40%),var(--bg);color:var(--text);font:14px/1.5 Inter,system-ui,"Segoe UI",sans-serif;display:grid;place-items:center;padding:24px}
-.wrap{width:min(100%,460px)}.brand{display:flex;align-items:center;gap:12px;margin:0 0 26px}.mark{width:43px;height:43px;display:grid;place-items:center;background:#274a56;border:1px solid #3e6a78;border-radius:13px;color:var(--accent);font-size:23px}.brand b{letter-spacing:2px;font-size:15px}.brand small{display:block;color:var(--muted);font-size:9px;letter-spacing:1.7px}.card{background:#10151fef;border:1px solid var(--line);border-radius:19px;padding:clamp(22px,6vw,34px);box-shadow:0 22px 65px #0005}.eyebrow{font-size:10px;color:var(--accent);letter-spacing:1.8px;font-weight:750}h1{font-size:27px;letter-spacing:-.6px;margin:7px 0 5px}.desc{color:var(--muted);font-size:12px;margin:0 0 23px}.providers{display:grid;grid-template-columns:1fr 1fr;gap:10px}.btn{border:1px solid var(--line);background:var(--panel2);color:var(--text);padding:12px 14px;border-radius:10px;font-weight:650;display:flex;justify-content:center;align-items:center;gap:9px;cursor:pointer}.btn:hover{border-color:#527888}.btn.primary{background:var(--accent);color:#0a171b;border-color:transparent;width:100%;margin-top:17px}.btn:disabled{opacity:.55;cursor:wait}.divider{display:flex;align-items:center;gap:12px;color:#68798a;font-size:10px;margin:20px 0}.divider:before,.divider:after{content:"";height:1px;background:var(--line);flex:1}.field{display:grid;gap:7px;margin:13px 0}.field label{font-size:11px;color:#aab8c5}.field input{width:100%;background:#0b1019;border:1px solid var(--line);border-radius:9px;padding:12px 13px;color:var(--text);outline:none}.field input:focus{border-color:var(--accent);box-shadow:0 0 0 3px #5cd6e818}.switchline{text-align:center;font-size:12px;color:var(--muted);margin:18px 0 0}.link{border:0;background:none;color:var(--accent);cursor:pointer;font-weight:650;padding:0}.message{display:none;margin-top:14px;padding:11px 12px;border:1px solid #385568;background:#192b37;border-radius:9px;color:#c8e6ef;font-size:12px}.message.error{border-color:#6c3d45;background:#2b1c22;color:#ffc2c6}.foot{text-align:center;color:#657586;font-size:10px;margin-top:17px}.back{color:var(--muted);text-decoration:none;font-size:12px}.back:hover{color:var(--accent)}.account{display:none;text-align:center}.avatar{width:64px;height:64px;border-radius:50%;border:1px solid var(--line);margin:15px auto;display:block}.account p{color:var(--muted);font-size:12px}.account .btn{width:100%;margin-top:10px}
-@media(max-width:400px){.providers{grid-template-columns:1fr}.card{padding:21px}}
+h1,p{margin:0}.sign-in{position:absolute;inset:0;overflow:auto;display:grid;place-items:center;padding:44px 20px 28px;z-index:1}.wrap{width:min(100%,410px);display:grid;gap:16px}
+.brand{display:grid;justify-items:center;gap:10px;font-weight:650;font-size:17px;text-shadow:0 1px 5px #0009}.brand .app-icon{width:74px}
+.card{padding:26px;border-radius:28px;background:rgba(24,28,34,.74);backdrop-filter:blur(34px) saturate(1.5);-webkit-backdrop-filter:blur(34px) saturate(1.5);box-shadow:0 20px 60px #0008}h1{font-size:23px;font-weight:700;letter-spacing:-.4px}.desc{margin:4px 0 18px;color:#c9d1da;font-size:13px}
+.providers{display:grid;gap:10px}.btn{display:flex;justify-content:center;align-items:center;gap:8px;min-height:44px;padding:9px 12px;border:0;border-radius:12px;background:#ffffff26;color:#fff;font:600 13px Inter,"Segoe UI",sans-serif;cursor:pointer}.btn:hover{background:#ffffff38}.btn.primary{width:100%;margin-top:16px;background:#1a70e0}.btn.primary:hover{background:#2f7fe8}.btn:disabled{opacity:.55;cursor:wait}
+.divider{display:flex;align-items:center;gap:12px;color:#b9c2cc;font-size:12px;margin:16px 0}.divider:before,.divider:after{content:"";height:1px;background:#ffffff2e;flex:1}
+.field{display:grid;gap:6px;margin:11px 0}.field[hidden]{display:none}.field label{font-size:12.500px;color:#c9d1da}.field input{width:100%;min-height:44px;padding:10px 13px;border:1px solid transparent;border-radius:12px;background:#0006;color:#fff;font:inherit}.field input:focus{outline:0;border-color:#6aacff}::placeholder{color:#a3adb8}
+.switchline{text-align:center;font-size:13px;color:#c9d1da;margin:16px 0 0}.link{border:0;background:none;color:#8ec1ff;font:inherit;font-size:13px;font-weight:600;cursor:pointer;padding:0}
+.message{display:none;margin-top:14px;padding:11px 13px;border-radius:12px;background:#16324f;color:#cfe5ff;font-size:13px}.message.error{background:#5a2020;color:#ffdad7}
+.foot{text-align:center;color:#fff;font-size:12px;font-weight:500;text-shadow:0 1px 3px #000c,0 0 12px #000a}.account{display:none;text-align:center}.avatar{width:72px;height:72px;border-radius:50%;object-fit:cover;margin:14px auto 8px;display:block}.account p{color:#c9d1da;font-size:13px}.account .btn{width:100%;margin-top:10px}:focus-visible{outline:2px solid #7db9ff;outline-offset:2px}
 </style>
 </head>
-<body><main class="wrap">
-<div class="brand"><div class="mark">✈</div><div><b>Flight EFB</b><small>FLIGHT OPERATIONS EFB</small></div></div>
+<body><div class="tablet"><span class="camera" aria-hidden="true"></span><div class="screen"><canvas class="wallpaper" id="wallpaper" aria-hidden="true"></canvas><div class="sign-in"><main class="wrap">
+<div class="brand"><span class="app-icon" id="brandIcon"></span>Flight EFB</div>
 <section class="card" id="authCard">
-<div class="eyebrow">PILOT WORKSPACE · ACCOUNT ACCESS</div><h1 id="heading">Welcome back</h1><p class="desc" id="desc">Sign in to access your Flight EFB profile and sync.</p>
+<h1 id="heading">Welcome back</h1><p class="desc" id="desc">Sign in to open your flight bag.</p>
 <div class="providers">
 <button class="btn" id="googleBtn"><span aria-hidden="true">G</span> Continue with Google</button>
 <button class="btn" id="discordBtn"><span aria-hidden="true">◉</span> Continue with Discord</button>
-</div><div class="divider">OR WITH EMAIL</div>
+</div><div class="divider">or with email</div>
 <form id="authForm">
 <div class="field" id="nameField" hidden><label for="fullName">Display name</label><input id="fullName" autocomplete="name" placeholder="Your pilot name"></div>
 <div class="field"><label for="email">Email address</label><input id="email" type="email" autocomplete="email" required placeholder="pilot@example.com"></div>
@@ -28,8 +34,9 @@
 <button class="link" id="forgotBtn" style="display:block;margin:13px auto 0">Forgot password?</button>
 <div class="message" id="message" role="status"></div>
 </section>
-<section class="card account" id="accountCard"><div class="eyebrow">ACCOUNT CONNECTED</div><h1>Welcome to Flight EFB</h1><img class="avatar" id="avatar" alt="Account avatar"><b id="userName"></b><p id="userEmail"></p><p id="userProvider"></p><button class="btn primary" id="continueBtn">Open Flight EFB dashboard</button><button class="btn" id="accountSettingsBtn">Account settings</button><button class="btn" id="signOutBtn">Sign out</button><form id="recoveryForm" hidden><div class="field"><label for="recoveryPassword">Set a new password</label><input id="recoveryPassword" type="password" minlength="8" autocomplete="new-password" required></div><button class="btn primary">Save new password</button></form><div class="message" id="accountMessage"></div></section>
-<div class="foot"><a class="back" href="index.html">← Back to Flight EFB</a><p>Secure sign-in · Your account data is managed by the authentication provider</p></div>
-</main>
+<section class="card account" id="accountCard"><h1>Signed in</h1><img class="avatar" id="avatar" alt="Account avatar"><b id="userName"></b><p id="userEmail"></p><p id="userProvider"></p><button class="btn primary" id="continueBtn">Open Flight EFB</button><button class="btn" id="accountSettingsBtn">Account settings</button><button class="btn" id="signOutBtn">Sign out</button><form id="recoveryForm" hidden><div class="field"><label for="recoveryPassword">Set a new password</label><input id="recoveryPassword" type="password" minlength="8" autocomplete="new-password" required></div><button class="btn primary">Save new password</button></form><div class="message" id="accountMessage"></div></section>
+<div class="foot"><p>Your password is handled by the sign-in service, not by this app.</p></div>
+</main></div></div><span class="home-button" aria-hidden="true"></span></div>
 <script type="module" src="auth.js"></script>
+<script type="module" src="js/sign-in-screen.js"></script>
 </body></html>

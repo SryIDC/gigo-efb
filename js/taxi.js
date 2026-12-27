@@ -1,15 +1,17 @@
 // Airport moving map. Geometry and routing are in sim-airport.js and taxi-route.js, alerts in
 // taxi-alerts.js. This file draws them and connects the page.
-import { $, h, nf, heading, toast, read, write, loadMapLibrary, loadAirports } from "./ui.js";
-import { ahead, distanceM, rectangle, slice, turnAngle } from "./geo.js";
-import { parseClearance, isRunwayToken, isStandWord, cleanLabel, surfaceFeatures, buildTaxiGraph, planTaxiRoute, taxiProgress, surfaceAt } from "./taxi-route.js";
-import { buildSimAirport, adoptNames, runwayDisagreement } from "./sim-airport.js";
+import { $, h, nf, heading, toast, notify, read, write, loadMapLibrary, loadAirports, say } from "./ui.js";
+import { ahead, distanceM, rectangle, roundCorners, slice, turnAngle } from "./geo.js";
+import { parseClearance, isRunwayToken, isStandWord, cleanLabel, surfaceFeatures, buildTaxiGraph, planTaxiRoute, taxiProgress, surfaceAt, standAhead } from "./taxi-route.js";
+import { buildSimAirport, matchNames, useNames, runwayDisagreement } from "./sim-airport.js";
 import { createTaxiAlerts } from "./taxi-alerts.js";
 
 const desktop = window.flightdeckBuildInfo;
 const OPTIONS_KEY = "flightdeck.taxi.options.v1";
-const options = { night: true, trackUp: false, voice: false, auto: true, feet: false, hidden: ["service"], ...read(OPTIONS_KEY, {}) };
+const options = { night: true, trackUp: false, voice: false, auto: true, feet: false, neon: "cyan", realNames: true, hidden: ["service"], ...read(OPTIONS_KEY, {}) };
 const saveOptions = () => write(OPTIONS_KEY, options);
+const NEON = { cyan: "#00f0ff", green: "#39ff14", orange: "#ff8a00", violet: "#b26bff" };
+const neon = () => NEON[options.neon] || NEON.cyan;
 const alerts = createTaxiAlerts();
 
 let airport = null;                 // { icao, source, name, features, graph, ground, note }
@@ -60,6 +62,9 @@ function describe() {
     parts.push("Taxiways, holding points and stands come from the scenery installed in your simulator.");
     if (c.errorM !== null) parts.push(c.errorM < 5 ? `Self check: taxi data lines up with the runway centreline to ${c.errorM < 0.1 ? "within 0.1" : c.errorM.toFixed(1)} m.` : `Self check: taxi data is ${c.errorM.toFixed(0)} m off the runway centreline, so treat positions with care.`);
   } else parts.push(desktop?.simAirport ? "Connect the simulator for your scenery's exact layout. Until then this is OpenStreetMap, which can differ from it." : "From OpenStreetMap, which can differ from your scenery. The Windows app reads the exact layout from the simulator.");
+  const { unnamed = 0, different = 0 } = airport.names || {};
+  if (unnamed) parts.push(`${unnamed} unnamed pieces and stands took their real name from OpenStreetMap.`);
+  if (different) parts.push(options.realNames ? `${different} are named differently in your scenery; the real names are shown, because controllers use those.` : `${different} have a different real name. Turn on real names under Layers to match what controllers say.`);
   if (airport.note) parts.push(airport.note);
   $("taxiSurfaceStatus").textContent = parts.join(" ");
 }
@@ -91,8 +96,7 @@ async function loadAirport(force = false) {
         const osm = buildTaxiGraph(features), gap = runwayDisagreement(sim.graph.runways, osm.runways);
         if (gap === null || gap < 15) {
           sim.ground = features.filter(isGround);
-          const named = adoptNames(sim, osm);
-          if (named) sim.note = `${named} unnamed taxiway sections were named from OpenStreetMap.`;
+          sim.names = matchNames(sim, osm); useNames(sim, options.realNames);
           drawSurface(); planRoute(false);
         } else sim.note = `Aprons are hidden: OpenStreetMap places the runway ${Math.round(gap)} m away from your scenery.`;
         describe();
@@ -163,8 +167,8 @@ function real(width, least, from = 10) {
 const ROUND = { "line-cap": "round", "line-join": "round" }, FONT = ["Open Sans Semibold"];
 const is = (...kinds) => ["in", ["get", "aeroway"], ["literal", kinds]], kind = value => ["==", ["get", "kind"], value];
 const COLOURS = {
-  night: { back: "#101820", apron: "#25323f", apronEdge: "#4d6072", terminal: "#4c5d6e", taxi: "#4a545f", edge: "#0a0f15", centre: "#e8c14a", runway: "#1f252c", runwayEdge: "#cfd8e2", paint: "#f2f6fa", name: "#ffe08a", halo: "#0a1118", stand: "#93a9bb", service: "#33404c", route: "#00eaff", routeCase: "#04222b" },
-  day: { back: "#c9d6c3", apron: "#d9dcdf", apronEdge: "#aab2ba", terminal: "#a3adb8", taxi: "#a9b0b7", edge: "#7d868f", centre: "#d89a00", runway: "#5b636b", runwayEdge: "#ffffff", paint: "#ffffff", name: "#1d2730", halo: "#ffffff", stand: "#59656f", service: "#bcc3c9", route: "#0069ff", routeCase: "#ffffff" }
+  night: { back: "#101820", apron: "#25323f", apronEdge: "#4d6072", terminal: "#4c5d6e", taxi: "#4a545f", edge: "#0a0f15", centre: "#e8c14a", runway: "#1f252c", runwayEdge: "#cfd8e2", paint: "#f2f6fa", name: "#ffe08a", halo: "#0a1118", stand: "#93a9bb", service: "#33404c" },
+  day: { back: "#c9d6c3", apron: "#d9dcdf", apronEdge: "#aab2ba", terminal: "#a3adb8", taxi: "#a9b0b7", edge: "#7d868f", centre: "#d89a00", runway: "#5b636b", runwayEdge: "#ffffff", paint: "#ffffff", name: "#1d2730", halo: "#ffffff", stand: "#59656f", service: "#bcc3c9", }
 };
 const LAYERS = [["taxiways", "Taxiway names"], ["stands", "Stands"], ["holds", "Holding points"], ["aprons", "Aprons & terminals"], ["service", "Service roads"], ["traffic", "Other aircraft"], ["route", "Taxi route"]];
 
@@ -196,7 +200,7 @@ function drawSurface() {
   source("ground", airport.ground); source("surface", airport.features); source("runways", graph.runways.flatMap(runwayPaint));
   source("holds", graph.holds.filter(x => Number.isFinite(x.heading)).flatMap(x => [shape("LineString", across(x.coord, x.heading, x.width), { kind: x.ils ? "ils" : "hold" }), ...(x.label ? [shape("Point", x.coord, { kind: "label", name: x.label })] : [])]));
   source("stands", graph.stands.flatMap(s => [shape("Point", s.coord, { kind: "stand", name: s.label, rank: s.gate ? 0 : 1 }), ...(Number.isFinite(s.heading) && s.radiusM ? [shape("LineString", across(ahead(s.coord, s.heading, s.radiusM * 0.6), s.heading, s.radiusM * 0.7), { kind: "bar" }), shape("LineString", [ahead(s.coord, s.heading, -s.radiusM * 0.7), ahead(s.coord, s.heading, s.radiusM * 0.6)], { kind: "bar" })] : [])]));
-  for (const id of ["route", "traffic"]) if (!map.getSource(id)) source(id, []);
+  for (const id of ["route", "traffic", "parking"]) if (!map.getSource(id)) source(id, []);
   if (!map.hasImage("plane")) map.addImage("plane", planeImage(), { sdf: true });
 
   const add = (group, from, id, type, filter, paint, layout = {}, more = {}) => { map.addLayer({ id, type, source: from, filter, paint, layout, ...more }); groups[group].push(id); };
@@ -207,7 +211,7 @@ function drawSurface() {
   add("aprons", "ground", "apron-edge", "line", ["all", polygon, is("apron")], { "line-color": c.apronEdge, "line-width": 1 });
   add("service", "surface", "service", "line", is("service"), { "line-color": c.service, "line-width": real(width, 1) }, ROUND);
   // A slightly wider dark line under each taxiway draws its edge, and the runways cover the joints.
-  add("base", "surface", "lead-edge", "line", is("lead-in"), { "line-color": c.apronEdge, "line-width": real(0.5, 0.6) }, ROUND);
+  add("base", "surface", "lead-edge", "line", ["all", lines, is("lead-in", "parking_position")], { "line-color": c.centre, "line-width": real(0.35, 0.6), "line-opacity": 0.75 }, ROUND, { minzoom: 14 });
   add("base", "surface", "taxi-edge", "line", taxi, { "line-color": c.edge, "line-width": real(["+", width, 3], 3), "line-offset": real(["coalesce", ["get", "shift"], 0], -99) }, ROUND);
   add("base", "surface", "taxi-area", "fill", ["all", polygon, is("taxiway", "taxilane")], { "fill-color": c.taxi });
   add("base", "surface", "taxi-pavement", "line", taxi, { "line-color": c.taxi, "line-width": real(width, 2), "line-offset": real(["coalesce", ["get", "shift"], 0], -99) }, ROUND);
@@ -221,9 +225,15 @@ function drawSurface() {
   add("holds", "holds", "hold-ils", "line", kind("ils"), { "line-color": c.centre, "line-width": real(1.5, 1.2), "line-dasharray": [0.6, 0.6] }, {}, { minzoom: 13.5 });
   add("holds", "holds", "hold-bars", "line", kind("hold"), { "line-color": "#ff5b4d", "line-width": real(1.8, 1.6) }, {}, { minzoom: 13 });
   const part = role => ["==", ["get", "role"], role];
-  add("route", "route", "route-done", "line", part("done"), { "line-color": c.route, "line-width": real(3, 2), "line-opacity": 0.3 }, ROUND);
-  add("route", "route", "route-case", "line", part("route"), { "line-color": c.routeCase, "line-width": real(9, 8), "line-opacity": 0.85 }, ROUND);
-  add("route", "route", "route-line", "line", part("route"), { "line-color": c.route, "line-width": real(5.5, 4.5) }, ROUND);
+  // A neon tube: light spilling over the pavement, a tight glow, the tube, and its white-hot middle.
+  const glow = (id, width, least, blur, opacity, colour = neon(), role = "route") => add("route", "route", id, "line", part(role), { "line-color": colour, "line-width": real(width, least), "line-blur": blur, "line-opacity": opacity }, ROUND);
+  add("route", "route", "route-done", "line", part("done"), { "line-color": neon(), "line-width": real(2, 1.5), "line-opacity": 0.28 }, ROUND);
+  // Thin layers on top of each other along a rounded path, because a wide blurred line tears at sharp corners.
+  if (options.night) for (let i = 0; i < 9; i++) glow(`route-glow-${i}`, 46 - i * 4.4, 26 - i * 2.4, 0, 0.045 + i * 0.022, neon(), "glow");
+  else glow("route-case", 9, 8, 0, 0.9, "#10202b"); // light does not show on a light map, so the tube gets a dark edge
+  glow("route-line", 6, 4.5, 0, 1); glow("route-core", 2, 1.6, real(0.6, 0.6), 0.95, "#ffffff");
+  add("route", "parking", "parking-glow", "line", kind("box"), { "line-color": neon(), "line-width": real(4, 7), "line-blur": real(3, 5), "line-opacity": 0.7 }, ROUND);
+  add("route", "parking", "parking-box", "line", kind("box"), { "line-color": neon(), "line-width": real(0.8, 1.6) }, ROUND);
   add("route", "route", "route-stops", "line", ["in", ["get", "role"], ["literal", ["hold", "cross"]]], { "line-color": ["match", ["get", "role"], "hold", "#ff2e63", "#ffb020"], "line-width": real(4, 5) });
   add("traffic", "traffic", "traffic", "symbol", ["==", ["geometry-type"], "Point"], { "icon-color": ["case", ["get", "ground"], "#ffb35c", "#c58bff"], "icon-halo-color": c.halo, "icon-halo-width": 1, "text-color": c.name, ...halo },
     { "icon-image": "plane", "icon-size": real(["/", ["get", "span"], 116], 0.12), "icon-rotate": ["get", "heading"], "icon-rotation-alignment": "map", "icon-allow-overlap": true, "text-field": ["get", "name"], "text-font": FONT, "text-size": 11, "text-offset": [0, 1.6], "text-optional": true });
@@ -248,12 +258,14 @@ function drawRoute(force = false) {
   const out = [];
   if (route) {
     if (doneM > 2) out.push(shape("LineString", slice(route.line, 0, doneM), { role: "done" }));
-    if (route.lengthM - doneM > 1) out.push(shape("LineString", slice(route.line, doneM, route.lengthM), { role: "route" }));
+    if (route.lengthM - doneM > 1) { const left = slice(route.line, doneM, route.lengthM); out.push(shape("LineString", left, { role: "route" }), shape("LineString", roundCorners(left, 32), { role: "glow" })); }
     const stop = (s, role, name, colour) => out.push(shape("LineString", across(s.coord, s.heading, s.width + 6), { role }), shape("Point", s.coord, { role: "label", name, colour }));
     if (route.hold) stop(route.hold, "hold", `HOLD SHORT ${route.hold.token}${route.hold.label ? ` · ${route.hold.label}` : ""}`, "#ff8aa8");
     for (const c of route.crossings) if (!c.cleared) stop(c, "cross", `CROSSING ${c.name}`, "#ffc861");
   }
   map.getSource("route").setData(collection(out));
+  const s = route?.stand, size = s && (s.radiusM > 5 ? s.radiusM : 20);
+  if (force) map.getSource("parking")?.setData(collection(s ? [shape("Polygon", [rectangle(s.coord, s.heading ?? 0, size * 2, size * 2)], { kind: "box" })] : []));
 }
 function drawTraffic() {
   if (!mapReady || !map.getSource("traffic")) return;
@@ -376,21 +388,22 @@ function renderHud() {
   const p = progress && !progress.done && progress.offM < 60 ? progress : null, done = !!progress?.done;
   set("taxiHudNext", !route || done ? "—" : !p ? (progress ? "Off route" : route.legs[0]?.token || "—") : p.next ? `${ARROWS[p.turn] || ""} ${p.next}` : route.stand ? `Stand ${route.stand.label}` : "Route end");
   set("taxiHudNextM", p ? distance(p.next ? p.nextM : p.remainingM) : "");
-  set("taxiHudStop", !route || done ? "—" : p?.stop ? `${p.stop.runway ? "RWY " : ""}${p.stop.token}` : route.hold && !p ? `RWY ${route.hold.token}`.replace(/RWY (?=[A-Z])/, "") : "None");
-  set("taxiHudStopM", p?.stop ? distance(p.stopM) : "");
-  $("taxiHudStopBox").classList.toggle("alert", !!p?.stop && p.stopM < 150);
+  const park = on && d.groundSpeedKt < 25 ? standAhead(airport.graph, at, d.headingTrue, route?.stand) : null;
+  set("taxiHudStopLabel", park ? "Parking" : "Hold short");
+  $("taxiHudStopBox").classList.toggle("alert", park ? park.toGoM < 3 : !!p?.stop && p.stopM < 150);
+  if (park) { set("taxiHudStop", park.toGoM > 0.5 ? `${park.toGoM < 20 ? park.toGoM.toFixed(1) : Math.round(park.toGoM)} m` : "Stop"); set("taxiHudStopM", park.stand.label ? `Stand ${park.stand.label}` : "Stand"); }
+  else { set("taxiHudStop", !route || done ? "—" : p?.stop ? `${p.stop.runway ? "RWY " : ""}${p.stop.token}` : route.hold && !p ? `RWY ${route.hold.token}`.replace(/RWY (?=[A-Z])/, "") : "None");
+  set("taxiHudStopM", p?.stop ? distance(p.stopM) : ""); }
   // Metres left or right of the painted line, as a needle and a number.
-  const side = on && on.kind !== "stand" && on.name ? on.side : null;
-  set("taxiHudSide", side === null ? "—" : Math.abs(side) < 0.5 ? "On line" : `${Math.abs(side).toFixed(1)} m ${side > 0 ? "right" : "left"}`);
+  const side = park ? park.side : on && on.kind !== "stand" && on.name ? on.side : null;
+  set("taxiHudSide", side === null ? "—" : Math.abs(side) < 0.3 ? "On line" : `${Math.abs(side).toFixed(1)} m ${side > 0 ? "right" : "left"}`);
   $("taxiHudNeedle").style.left = `${50 + (side === null ? 0 : Math.max(-1, Math.min(1, side / 10)) * 46)}%`;
   const crossing = p?.stop?.enterM && p.stopM < 400 ? p.stop : null;
   $("taxiCrossed").hidden = !crossing;
   if (crossing) set("taxiCrossed", `Cleared to cross ${crossing.name}`);
 }
 function speak(text) {
-  if (!options.voice || !("speechSynthesis" in window)) return;
-  speechSynthesis.cancel();
-  const words = new SpeechSynthesisUtterance(text); words.rate = 1.05; speechSynthesis.speak(words);
+  if (options.voice) say(text, { urgent: true });
 }
 function renderAlerts() {
   const list = airport && live && nearAirport(here()) ? alerts.update(live, { graph: airport.graph, progress, traffic }) : [];
@@ -398,7 +411,7 @@ function renderAlerts() {
   box.hidden = !top;
   if (top) { box.textContent = top.text; box.className = `taxi-alert ${top.level}`; }
   const news = list.find(a => a.fresh);
-  if (news) { speak(news.say); if (!visible() && news.level === "warning") toast(news.text); }
+  if (news) { speak(news.say); if (!visible() && news.level === "warning") notify({ page: "taxi", title: "Runway warning", text: news.text, tag: "taxi" }); }
 }
 let hudAt = 0;
 function render() { updateProgress(); renderHud(); renderAlerts(); placeAircraft(); drawRoute(); }
@@ -461,10 +474,14 @@ export function initTaxi() {
   toggle("taxiTheme", "night", drawSurface);
   toggle("taxiVoice", "voice", () => speak("Taxi callouts on"));
   toggle("taxiUnits", "feet", () => { renderHud(); if (route) planRoute(false); });
+  const paint = () => { document.querySelector(".taxi-neon-dot").style.color = neon(); };
+  $("taxiNeon").onclick = () => { const names = Object.keys(NEON); options.neon = names[(names.indexOf(options.neon) + 1) % names.length]; saveOptions(); paint(); drawSurface(); };
+  paint();
   label();
   $("taxiAuto").checked = options.auto;
   $("taxiAuto").onchange = event => { options.auto = event.target.checked; saveOptions(); lookedAt = 0; followAirport(); };
   $("taxiLayerPanel").replaceChildren(...LAYERS.map(([key, name]) => h("label", {}, h("input", { type: "checkbox", checked: !options.hidden.includes(key), onchange: event => { options.hidden = options.hidden.filter(k => k !== key); if (!event.target.checked) options.hidden.push(key); saveOptions(); applyLayers(); } }), ` ${name}`)));
+  $("taxiLayerPanel").append(h("label", {}, h("input", { type: "checkbox", checked: options.realNames, onchange: event => { options.realNames = event.target.checked; saveOptions(); if (airport?.names) { useNames(airport, options.realNames); drawSurface(); planRoute(false); describe(); } } }), " Real taxiway and stand names"));
   desktop?.onSimLive?.(onLive);
   document.addEventListener("visibilitychange", () => { if (!$("page-taxi").hidden) desktop?.simLive?.(!document.hidden); });
   render();

@@ -77,6 +77,21 @@ export function alongLine(line, metres) {
   }
   return { coord: line[0], heading: 0, segment: 1 };
 }
+/** The same line with its corners rounded off, for drawing only. */
+export function roundCorners(line, radius) {
+  const out = [line[0]];
+  for (let i = 1; i < line.length - 1; i++) {
+    const [a, b, c] = [line[i - 1], line[i], line[i + 1]], before = distanceM(a, b), after = distanceM(b, c);
+    if (!before || !after) continue;
+    const angle = Math.abs(turnAngle(bearing(a, b), bearing(b, c)));
+    if (angle < 12) { out.push(b); continue; }
+    const cut = Math.min(radius * Math.tan(Math.min(angle, 150) * RAD / 2), before / 2, after / 2), at = (p, f) => [b[0] + (p[0] - b[0]) * f, b[1] + (p[1] - b[1]) * f];
+    const p = at(a, cut / before), q = at(c, cut / after);
+    for (let k = 0; k <= 10; k++) { const t = k / 10, u = 1 - t; out.push([u * u * p[0] + 2 * u * t * b[0] + t * t * q[0], u * u * p[1] + 2 * u * t * b[1] + t * t * q[1]]); }
+  }
+  out.push(line.at(-1));
+  return out;
+}
 /** Part of a line between two distances along it. */
 export function slice(line, fromM, toM) {
   const a = alongLine(line, fromM), b = alongLine(line, Math.max(fromM, toM));

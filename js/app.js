@@ -1,4 +1,5 @@
-import { $, h, nf, heading, stat, empty, toast, read, readText, write, loadMapLibrary } from "./ui.js";
+import { $, h, nf, heading, stat, empty, toast, notify, read, readText, write, loadMapLibrary, say } from "./ui.js";
+import { buildTablet, startTablet, present, tickTablet, showSim, showFlight, showWeather } from "./tablet.js";
 import { initAirportSearch } from "./airport-search.js";
 import { decodeMetar } from "./metar.js";
 import { parseOfp } from "./ofp.js";
@@ -6,8 +7,11 @@ import { profiles, profileFor } from "./checklists.js";
 import { startRadar, stopRadar, setOwnAircraft, setPlannedRoute, unwrap } from "./radar.js";
 import { createFlightMonitor } from "./flight-monitor.js";
 import { initTaxi, showTaxi, setTaxiAircraft, loadClearance } from "./taxi.js";
-import { initVpilot } from "./vpilot.js";
+import { initAtcCallouts, setAtcPosition } from "./atc-callouts.js";
+import { initVpilot, showVpilot } from "./vpilot.js";
 
+// The tablet moves the pages into its app windows, so it comes before anything that uses them.
+buildTablet();
 const desktop = window.flightdeckBuildInfo;
 
 const KEYS = {
@@ -16,10 +20,10 @@ const KEYS = {
   edition: "flightdeck.msfs.edition.v1"
 };
 const emptyFlight = () => ({ dep: "", arr: "", altn: "", callsign: "", aircraft: "", cruise: "", route: "" });
-const defaultPrefs = { accent: "#5cd6e8", compact: false, reduceMotion: false, clockMode: "UTC" };
+const defaultPrefs = { accent: "#3b93ff", compact: false, reduceMotion: false, clockMode: "LOCAL" };
 let prefs = { ...defaultPrefs, ...read(KEYS.prefs, {}) };
 // Colours saved by the previous version map to the new palette.
-prefs.accent = { "#70d4e4": "#5cd6e8", "#78aaff": "#74a9ff", "#70d7a3": "#5fd6a0", "#f4bd70": "#f5bd62" }[prefs.accent] || prefs.accent;
+prefs.accent = { "#70d4e4": "#5cd6e8", "#78aaff": "#3b93ff", "#74a9ff": "#3b93ff", "#70d7a3": "#5fd6a0", "#f4bd70": "#f5bd62" }[prefs.accent] || prefs.accent;
 const db = { history: [], checks: {}, radio: [], profile: {}, custom: {}, ...read(KEYS.tools, {}) };
 // Flight/airport information is session-only unless freshly imported or searched.
 // Preserve user preferences, checklist progress, history and custom tools, but discard stale flight fields.
@@ -41,16 +45,14 @@ const zulu = d => (d ? `${d.toISOString().slice(11, 16)}Z` : "—");
 const card = (title, ...body) => h("article", { className: "card" }, title && h("h2", {}, title), ...body);
 
 // ---------- navigation ----------
-const pageIds = [...document.querySelectorAll("section.page[data-title]")].map(s => s.id.slice(5));
+const pageIds = [...document.querySelectorAll("#windows section.page[id^=page-]")].map(s => s.id.slice(5));
+/** Opens an app by its page name. Anything else is the home screen. */
 function show(name) {
-  const page = pageIds.includes(name) ? name : "overview";
+  const page = pageIds.includes(name) ? name : null;
   for (const id of pageIds) $(`page-${id}`).hidden = id !== page;
-  document.querySelectorAll(".sidebar [data-page]").forEach(b => {
-    b.classList.toggle("active", b.dataset.page === page);
-    if (b.dataset.page === page) b.setAttribute("aria-current", "page"); else b.removeAttribute("aria-current");
-  });
-  $("title").textContent = $(`page-${page}`).dataset.title;
-  if (location.hash !== `#${page}`) history.replaceState(null, "", `#${page}`);
+  if (location.hash !== `#${page || "home"}`) history.replaceState(null, "", `#${page || "home"}`);
+  present(page);
+  if (page === "account") $("accountFrame").src = "account-settings.html";
   if (page === "weather" || page === "overview") loadFlightWeather();
   if (page === "events" && !networkEvents.length) loadEvents();
   if (page === "radar") { startRadar(api); loadVatsimAccount(); } else stopRadar();
@@ -58,9 +60,8 @@ function show(name) {
   if (page === "monitor") renderMonitor();
   showTaxi(page === "taxi");
   if (page === "sim") refreshSimlink();
-  window.scrollTo(0, 0);
+  if (page === "vpilot") showVpilot();
 }
-document.querySelectorAll(".sidebar [data-page]").forEach(b => (b.onclick = () => show(b.dataset.page)));
 document.querySelectorAll("[data-go]").forEach(b => (b.onclick = () => show(b.dataset.go)));
 window.addEventListener("hashchange", () => show(location.hash.slice(1)));
 
@@ -83,7 +84,7 @@ function setFlight(next) {
 
 function renderFlight() {
   disposeRouteMaps();
-  $("subtitle").textContent = ofp ? `${ofp.callsign || flight.callsign || "Flight"} · ${ofp.origin.icao} to ${ofp.destination.icao}` : "No SimBrief flight imported";
+  showFlight(ofp);
   if (!ofp) {
     const hero = [
       h("div", { className: "row between" }, h("h2", {}, "Current flight"), h("span", { className: "chip" }, "Awaiting SimBrief OFP")),
@@ -338,9 +339,7 @@ function checkEventReminders() {
     if (due.length) {
       const minutes = Math.max(1, Math.round((start - now) / 60000));
       const away = minutes >= 90 ? `${Math.round(minutes / 60)} hours` : minutes >= 55 && minutes <= 65 ? "1 hour" : `${minutes} minutes`;
-      if ("Notification" in window && Notification.permission === "granted") {
-        try { new Notification(`VATSIM event in ${away}`, { body: `${item.name} starts at ${eventDate(item.start_time)}`, tag: `vatsim-event-${id}` }); } catch {}
-      } else toast(`Reminder: ${item.name} starts in ${away}. Allow notifications to get pop-ups.`);
+      notify({ page: "events", title: `${item.name} in ${away}`, text: `Starts ${eventDate(item.start_time)}`, tag: `vatsim-event-${id}` });
       for (const r of due) item.notified[r.key] = true;
       changed = true;
     }
@@ -442,6 +441,8 @@ function renderWeather() {
   $("overviewWx").replaceChildren(...(list.length ? list.map(([label, c]) => weatherCard(label, c, wx.get(c), "span-4")) : [none()]));
   $("wxLookup").replaceChildren(...(lookup ? [weatherCard("Lookup", lookup, wx.get(lookup), "span-12")] : []));
   $("wxLookup").hidden = !lookup;
+  const first = list.find(([, c]) => wx.get(c)?.data?.metar);
+  showWeather(first ? { icao: first[1], metar: decodeMetar(wx.get(first[1]).data.metar) } : null);
   if (!$("page-intelligence").hidden) renderIntelligence();
 }
 async function loadWeather(icao, force = false) {
@@ -728,7 +729,7 @@ function renderMonitor() {
     monitorStat("Heading", Number.isFinite(d.headingTrue) ? heading(d.headingTrue) : "—"),
     Number.isFinite(d.altitudeAglFt) && monitorStat("Height above ground", nf(d.altitudeAglFt)+" ft"),
     monitorStat("Aircraft state", d.onGround ? "Ground" : "Airborne")
-  ].filter(Boolean) : [empty("Connect MSFS in Simulator link to begin continuous monitoring.")]));
+  ].filter(Boolean) : [empty("Connect MSFS in Sim Link to begin continuous monitoring.")]));
   $("monitorUpdated").textContent = d ? "Latest sample · "+new Date().toLocaleTimeString() : "No live samples received.";
   const t=monitorRecords.takeoff;
   $("takeoffState").textContent=t ? "Recorded" : "No takeoff recorded";
@@ -753,7 +754,7 @@ function renderMonitor() {
 const flightMonitor = createFlightMonitor({
   onTakeoff(event) { monitorRecords.takeoff = event; write(MONITOR_KEY, monitorRecords); notifyQuality("takeoff", event); renderMonitor(); },
   onLanding(event) { monitorRecords.landing = event; write(MONITOR_KEY, monitorRecords); notifyQuality("landing", event); renderMonitor(); },
-  onGoAround(event) { goAround = event; toast("Possible go-around detected."); }
+  onGoAround(event) { goAround = event; notify({ page: "intelligence", title: "Possible go-around", text: "A climb was detected after a low approach.", tag: "go-around" }); }
 });
 let goAround = null;
 function monitorSample(d) {
@@ -766,14 +767,18 @@ $("clearMonitor").onclick=()=>{monitorRecords={takeoff:null,landing:null};write(
 renderMonitor();
 
 // ---------- simulator link ----------
+let simWas = null;
 function renderSim(s) {
+  if (simWas !== null && simWas !== !!s.connected) notify({ page: "sim", title: s.connected ? "Simulator connected" : "Simulator disconnected", text: s.connected ? "Live aircraft data is on." : s.message || "", tag: "sim" });
+  simWas = !!s.connected;
+  showSim(s);
   $("simState").textContent = s.state === "connected" ? "Connected" : s.state === "connecting" ? "Connecting" : s.state === "error" ? "Error" : "Not connected";
   $("simState").className = `chip${s.connected ? " ok" : s.state === "error" ? " warn" : ""}`;
   $("simMessage").textContent = s.message;
   const overviewState=$("overviewSimState"), overviewMessage=$("overviewSimMessage"), overviewConnect=$("overviewSimConnect");
   if(overviewState){overviewState.textContent=$("simState").textContent;overviewState.className=$("simState").className;}
   if(overviewMessage)overviewMessage.textContent=s.message;
-  if(overviewConnect)overviewConnect.disabled=s.connected||s.state==="connecting";
+  if(overviewConnect){overviewConnect.disabled=s.state==="connecting";overviewConnect.hidden=!!s.connected;}
   $("simConnect").disabled = s.connected || s.state === "connecting";
   $("simDisconnect").disabled = !s.connected && s.state !== "connecting";
   const d = s.data;
@@ -785,6 +790,7 @@ function renderSim(s) {
   setOwnAircraft(d);
   monitorSample(d);
   setTaxiAircraft(d);
+  setAtcPosition(d);
   if (!$("page-intelligence").hidden) renderIntelligence();
 }
 async function refreshSimlink() {
@@ -942,16 +948,15 @@ $("loadEvents").onclick = async () => {
 // ---------- settings ----------
 function applyPrefs() {
   document.documentElement.style.setProperty("--accent", prefs.accent);
+  document.documentElement.style.setProperty("--fill", prefs.accent === "#3b93ff" ? "#1a70e0" : prefs.accent);
+  document.documentElement.style.setProperty("--on-accent", prefs.accent === "#3b93ff" ? "#fff" : "#041216");
   document.body.classList.toggle("compact", !!prefs.compact);
   document.body.classList.toggle("reduce-motion", !!prefs.reduceMotion);
   $("accent").value = prefs.accent; $("clockMode").value = prefs.clockMode;
   $("compact").checked = !!prefs.compact; $("reduceMotion").checked = !!prefs.reduceMotion;
   tick();
 }
-function tick() {
-  const now = new Date();
-  $("clock").textContent = prefs.clockMode === "LOCAL" ? `${now.toLocaleTimeString([], { hour12: false })} LT` : `${now.toISOString().slice(11, 19)} Z`;
-}
+const tick = () => tickTablet(prefs.clockMode);
 for (const id of ["accent", "clockMode", "compact", "reduceMotion"]) {
   $(id).onchange = e => { prefs[id] = e.target.type === "checkbox" ? e.target.checked : e.target.value; write(KEYS.prefs, prefs); applyPrefs(); };
 }
@@ -966,11 +971,11 @@ $("importAll").onchange = async event => {
     if (Array.isArray(data.checklist)) write(KEYS.ready, data.checklist);
     if (data.tools) write(KEYS.tools, data.tools);
     location.reload();
-  } catch { toast("That is not a FLIGHTDECK backup file."); }
+  } catch { toast("That is not a Flight EFB backup file."); }
   event.target.value = "";
 };
 $("resetAll").onclick = () => {
-  if (!confirm("Delete all FLIGHTDECK data stored on this device?")) return;
+  if (!confirm("Delete all Flight EFB data stored on this device?")) return;
   // Everything this app stores starts with "flightdeck.", including notes and the Discord webhook.
   for (const key of Object.keys(localStorage)) if (key.startsWith("flightdeck.")) localStorage.removeItem(key);
   location.reload();
@@ -998,11 +1003,8 @@ function readQualityNotifySettings(){
 }
 $("qualitySave")?.addEventListener("click",()=>{readQualityNotifySettings();toast("Flight quality notification settings saved.");});
 $("qualityTestVoice")?.addEventListener("click",()=>{
-  if(!("speechSynthesis" in window)){$("qualityNotifyStatus").textContent="Speech synthesis is unavailable in this system.";return;}
-  speechSynthesis.cancel();
-  const utterance=new SpeechSynthesisUtterance("FLIGHTDECK flight quality voice notifications are enabled.");
-  utterance.volume=Math.max(0,Math.min(1,Number($("qualityVoiceVolume").value)||0));
-  utterance.rate=0.95;speechSynthesis.speak(utterance);
+  readQualityNotifySettings();
+  if(!say("Voice notifications are working.",{urgent:true})){$("qualityNotifyStatus").textContent="Speech is unavailable on this system.";return;}
   $("qualityNotifyStatus").textContent="Playing a voice notification test.";
 });
 function notifyQuality(phase,result){
@@ -1011,11 +1013,8 @@ function notifyQuality(phase,result){
   const {score,label}=result,rate=category==="landing"?` ${Math.abs(result.vs)} feet per minute.`:"";
   if(qualityNotify.hardOnly&&score>=75)return false;
   const message=category==="takeoff"?`Takeoff quality: ${label}. Score ${score} out of 100.`:`Landing quality: ${label}.${rate} Score ${score} out of 100.`;
-  if(qualityNotify.text)toast(message);
-  if(qualityNotify.voice&&"speechSynthesis" in window){
-    speechSynthesis.cancel();const u=new SpeechSynthesisUtterance(message);
-    u.volume=Math.max(0,Math.min(1,Number(qualityNotify.volume)||0));u.rate=0.95;speechSynthesis.speak(u);
-  }
+  if(qualityNotify.text)notify({page:"monitor",title:category==="takeoff"?"Takeoff recorded":"Landing recorded",text:message});
+  if(qualityNotify.voice)say(message);
   return true;
 }
 renderQualityNotifySettings();
@@ -1092,9 +1091,11 @@ $("testDiscord").onclick=async()=>{if(!saveDiscordSettings())return;try{await po
 // Airport ICAO autocomplete and hands-free lookup UX.
 initAirportSearch();
 initTaxi();
+initAtcCallouts(api);
 initVpilot(clearance => { show("taxi"); loadClearance(clearance); });
 // Last, so every page's setup above has run before one is shown.
 fillForm(); renderFlight(); renderRadio(); renderHistory(); setupSim(); setupSimLink();
+startTablet({ open: show, home: () => show(null), volume: value => { qualityNotify.volume = value; write(QUALITY_NOTIFY_KEY, qualityNotify); } });
 show(location.hash.slice(1));
 if (discordPrefs.enabled) loadEvents();
 setInterval(() => { if (discordPrefs.enabled) loadEvents(); }, 15 * 60000);

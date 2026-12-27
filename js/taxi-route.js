@@ -127,7 +127,7 @@ function mappedRunways(features) {
 }
 
 export function buildTaxiGraph(features) {
-  const nodes = [], edges = [], grid = new Map(), holds = [], stands = [];
+  const nodes = [], edges = [], grid = new Map(), holds = [], stands = [], leadIns = [];
   const first = features.find(f => f.geometry?.type === "LineString")?.geometry.coordinates[0] || [0, 0];
   const [mx, my] = metresPerDegree(first[1]), cellLat = SNAP_M / my, cellLon = SNAP_M / mx;
   // A grid lookup instead of comparing every point with every other point.
@@ -147,6 +147,8 @@ export function buildTaxiGraph(features) {
   }
   for (const f of features) {
     const p = f.properties || {}, kind = p.aeroway, point = f.geometry?.type === "Point";
+    // A stand drawn as a line is its lead-in line: it says exactly where to turn and where to stop.
+    if (kind === "parking_position" && f.geometry?.type === "LineString") { leadIns.push([f.geometry.coordinates, p.ref || p.name || ""]); continue; }
     if (kind === "holding_position" && point) holds.push({ coord: f.geometry.coordinates, label: p.ref || p.name || "", ils: false });
     if ((kind === "parking_position" || kind === "gate") && point && (p.ref || p.name)) stands.push({ node: -1, coord: f.geometry.coordinates, label: p.ref || p.name, gate: kind === "gate" });
     if (!["taxiway", "taxilane", "runway"].includes(kind) || f.geometry?.type !== "LineString") continue;
@@ -159,6 +161,18 @@ export function buildTaxiGraph(features) {
       edges.push({ a: from, b: to, length: distanceM(nodes[from].coord, nodes[to].coord), runway, ends, labels, name, kind: "taxi", width: p.width || 0, shift: 0 });
       from = to;
     }
+  }
+  const joined = i => edges.some(e => e.a === i || e.b === i);
+  for (const [line, label] of leadIns) {
+    const ids = line.map(nodeFor);
+    // It ends at the stand, so the end that touches a taxiway is the start.
+    if (joined(ids.at(-1)) && !joined(ids[0])) ids.reverse();
+    const last = ids.at(-1), before = ids.findLast(i => i !== last);
+    if (before === undefined) continue;
+    for (let i = 1; i < ids.length; i++) if (ids[i] !== ids[i - 1]) edges.push({ a: ids[i - 1], b: ids[i], length: distanceM(nodes[ids[i - 1]].coord, nodes[ids[i]].coord), runway: false, ends: [], labels: new Set(), name: "", kind: "lead-in", width: 0, shift: 0 });
+    const old = stands.findIndex(s => label && cleanLabel(s.label) === cleanLabel(label) && distanceM(s.coord, nodes[last].coord) < 80);
+    if (old >= 0) stands.splice(old, 1); // the same stand as a bare point, which is less exact
+    stands.push({ node: last, coord: nodes[last].coord, label, heading: bearing(nodes[before].coord, nodes[last].coord), radiusM: 0, gate: false });
   }
   const graph = finishGraph({ nodes, edges, runways: mappedRunways(features), stands });
   // A bar needs the direction of the taxiway it lies across.
@@ -394,6 +408,25 @@ export function planTaxiRoute(graph, clearance, aircraft = null) {
   }
   const stand = goals.find(s => s.node === path.at(-1).node) || goals[0] || null;
   return { line, legs: legs.map(({ token, fromM }) => ({ token, fromM })), lengthM: lineLength(line), hold, crossings: crossings.filter(c => !hold || c.alongM < hold.alongM - 1), offRouteM, from: origin, fromStand: startStand?.label || "", stand };
+}
+
+/** Distance left to a stand's stopping point and metres off its line, for the last part of parking. */
+export function parkingGuidance(stand, position, heading) {
+  if (!stand || !Number.isFinite(stand.heading)) return null;
+  const { along, across } = runwayFrame({ centre: stand.coord, heading: stand.heading }, position);
+  if (Math.abs(turnAngle(stand.heading, heading)) > 60 || along > 8 || along < -120 || Math.abs(across) > 25) return null;
+  return { stand, toGoM: -along, side: across };
+}
+/** The stand being parked at: the cleared one, or the one straight ahead. */
+export function standAhead(graph, position, heading, cleared = null) {
+  if (cleared) return parkingGuidance(cleared, position, heading);
+  let best = null;
+  for (const s of graph.stands) {
+    if (distanceM(s.coord, position) > 70) continue;
+    const g = parkingGuidance(s, position, heading);
+    if (g && Math.abs(g.side) < 6 && Math.abs(turnAngle(s.heading, heading)) < 25 && (!best || g.toGoM < best.toGoM)) best = g;
+  }
+  return best;
 }
 
 // ---------- progress along a route ----------

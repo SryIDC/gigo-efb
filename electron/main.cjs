@@ -4,6 +4,7 @@ const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
 const { createSimBridge } = require("./sim.cjs");
 const { createVpilotBridge, loadToken } = require("./vpilot-bridge.cjs");
+const { createVpilotInstaller, PLUGIN: VPILOT_PLUGIN } = require("./vpilot-install.cjs");
 const fs = require("node:fs");
 const { fileURLToPath } = require("node:url");
 
@@ -165,6 +166,30 @@ const vpilotBridge = createVpilotBridge({
   configFile: path.join(app.getPath("appData"), "FLIGHTDECK", "vpilot-bridge.ini")
 });
 ipcMain.handle("flightdeck:vpilot-start", () => vpilotBridge.start(payload => sendToApp("flightdeck:vpilot-event", payload)));
+const vpilotInstaller = createVpilotInstaller({
+  source: path.join(__dirname, "vpilot-plugin", "bin", VPILOT_PLUGIN),
+  chosen: () => {
+    const file = companionPath("vpilot");
+    try { return /\.lnk$/i.test(file) ? shell.readShortcutLink(file).target : file; } catch { return ""; }
+  }
+});
+ipcMain.handle("flightdeck:vpilot-plugin", () => vpilotInstaller.status());
+ipcMain.handle("flightdeck:vpilot-install", async () => {
+  let state = vpilotInstaller.status();
+  if (state.available && !state.folder) {
+    const picked = await dialog.showOpenDialog({ title: "Where is vPilot.exe?", properties: ["openFile"], filters: [{ name: "vPilot", extensions: ["exe"] }] });
+    if (picked.canceled || !picked.filePaths[0]) return { ...state, cancelled: true };
+    fs.writeFileSync(appPathFile, JSON.stringify({ ...readAppPaths(), vpilot: picked.filePaths[0] }), "utf8");
+    state = vpilotInstaller.status();
+  }
+  let moveStray = false;
+  if (state.stray.length) {
+    const answer = await dialog.showMessageBox({ type: "question", buttons: ["Turn them off", "Leave them"], defaultId: 0, cancelId: 1, title: "vPilot plugins", message: "vPilot's Plugins folder holds a copy of vPilot's own file, usually left there by an aircraft installer. It stops plugins from loading.", detail: state.stray.join("\n") + "\n\nTurning them off adds .disabled to their names. Nothing is deleted." });
+    moveStray = answer.response === 0;
+  }
+  return vpilotInstaller.install({ moveStray });
+});
+ipcMain.handle("flightdeck:vpilot-send", (_event, message) => vpilotBridge.send(message));
 ipcMain.handle("flightdeck:vpilot-read", () => vpilotBridge.markRead());
 ipcMain.handle("flightdeck:vpilot-clear", () => vpilotBridge.clear());
 ipcMain.handle("flightdeck:vpilot-status", () => vpilotBridge.status());
@@ -272,7 +297,7 @@ function isAppPage(url) {
 function createWindow(openAuth = false) {
   mainWindow = new BrowserWindow({
     width: 1440, height: 920, minWidth: 900, minHeight: 620,
-    backgroundColor: "#0d1117", title: "Flight EFB", autoHideMenuBar: true,
+    backgroundColor: "#0c0e10", title: "Flight EFB", autoHideMenuBar: true,
     webPreferences: {
       contextIsolation: true, nodeIntegration: false, sandbox: true,
       preload: path.join(__dirname, "preload.cjs")

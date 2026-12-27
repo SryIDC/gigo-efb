@@ -179,7 +179,34 @@ test("vPilot bridge needs its token, sorts messages and writes the plugin settin
     assert.deepEqual(bridge.list().map(m => m.type), ["selcal"]);
     assert.deepEqual(bridge.status().network, { connected: true, callsign: "BAW1" });
     assert.equal(bridge.markRead()[0].unread, false);
+    // Replies: refused without the plugin's token, handed over once, and reported back.
+    assert.equal((await call("GET", "/outbox")).status, 401);
+    const poll = call("GET", "/outbox", { "x-flightdeck-token": token }), reply = bridge.send({ type: "private", to: "eggx_fss", text: "Thanks\n and bye" });
+    const [id, type, to, text] = (await poll).text.split("\t");
+    assert.deepEqual([type, to, Buffer.from(text, "base64").toString()], ["private", "EGGX_FSS", "Thanks and bye"]);
+    await call("POST", "/sent", { "x-flightdeck-token": token }, JSON.stringify({ id, error: "" }));
+    assert.deepEqual(await reply, { ok: true }); assert.equal(bridge.list()[0].mine, true);
+    assert.match((await bridge.send({ type: "private", to: "not a callsign", text: "x" })).error, /callsign/);
+    await send({ type: "status", connected: false, from: "BAW1", message: "status" });
+    assert.match((await bridge.send({ type: "radio", text: "x" })).error, /not connected to VATSIM/);
     assert.equal(bridge.stop().running, false);
+  } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+test("vPilot installer finds vPilot, installs, updates and moves a stray file aside", () => {
+  const { createVpilotInstaller, PLUGIN } = require("../electron/vpilot-install.cjs");
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "gigo-install-"));
+  try {
+    const source = path.join(dir, PLUGIN), home = path.join(dir, "Local", "vPilot"), installer = createVpilotInstaller({ source, env: { LOCALAPPDATA: path.join(dir, "Local") } });
+    assert.match(installer.install().error, /without the plugin/);
+    fs.writeFileSync(source, "v1"); assert.equal(installer.install().needsFolder, true);
+    fs.mkdirSync(path.join(home, "Plugins"), { recursive: true }); fs.writeFileSync(path.join(home, "vPilot.exe"), "");
+    const stray = path.join(home, "Plugins", "RossCarlson.Vatsim.Vpilot.Plugins.dll"); fs.writeFileSync(stray, "x");
+    assert.equal(installer.status().stray.length, 1);
+    const done = installer.install({ moveStray: true });
+    assert.equal(done.ok && done.current && !done.stray.length && fs.existsSync(stray + ".disabled"), true);
+    fs.writeFileSync(source, "v2"); assert.equal(installer.status().installed && !installer.status().current, true);
+    assert.equal(installer.install().current, true);
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
 });
 
