@@ -3,6 +3,7 @@ const { spawn } = require("node:child_process");
 const { autoUpdater } = require("electron-updater");
 const path = require("node:path");
 const { createSimBridge } = require("./sim.cjs");
+const vpilotBridge = require("./vpilot-bridge.cjs");
 const fs = require("node:fs");
 
 const OAUTH_PROTOCOL = "flightdeck";
@@ -155,6 +156,10 @@ ipcMain.handle("flightdeck:update-install", () => { if (app.isPackaged) autoUpda
 const simBridge = createSimBridge(status => {
   if (mainWindow && !mainWindow.isDestroyed()) mainWindow.webContents.send("flightdeck:simconnect-status", status);
 });
+ipcMain.handle("flightdeck:vpilot-start", () => vpilotBridge.start(payload => { if(mainWindow&&!mainWindow.isDestroyed())mainWindow.webContents.send("flightdeck:vpilot-event",payload); }));
+ipcMain.handle("flightdeck:vpilot-status", () => vpilotBridge.status());
+ipcMain.handle("flightdeck:vpilot-messages", () => vpilotBridge.list());
+ipcMain.handle("flightdeck:vpilot-stop", () => vpilotBridge.stop());
 ipcMain.handle("flightdeck:simconnect-status", () => simBridge.status());
 ipcMain.handle("flightdeck:simconnect-connect", () => simBridge.connect());
 ipcMain.handle("flightdeck:simconnect-disconnect", () => simBridge.disconnect());
