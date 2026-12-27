@@ -21,7 +21,7 @@ Opening `index.html` straight from disk no longer works: browsers block JavaScri
 
 ## Features
 - SimBrief import by Pilot ID or username: route, fuel, weights, times, navigation log and route plot
-- Performance: imports the SimBrief plan and works out takeoff and landing for any analysed runway: speeds, flaps, thrust, stopping and landing margins, mass limits and density altitude (needs a plan made with Runway Analysis)
+- Performance: imports the SimBrief plan and works out takeoff and landing for any analysed runway: speeds, flaps, thrust, stopping and landing margins, mass limits and density altitude (needs a plan made with Runway Analysis). Live VATSIM METARs can replace the plan's weather
 - METAR (VATSIM) and TAF (aviationweather.gov) for departure, arrival and alternate, with flight category
 - Live VATSIM radar (MapLibre with OpenFreeMap tiles) with a flight detail panel
 - Checklists matched to the flight's aircraft (condensed simulator versions, not manufacturer documents)

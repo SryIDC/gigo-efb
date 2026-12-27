@@ -579,7 +579,14 @@ $("resetChecks").onclick = () => {
 $("exportChecks").onclick = () => download("flightdeck-checklist.json", { custom: db.custom, checks: db.checks });
 
 // ---------- performance ----------
-initPerformance({ importPlan: fetchOfp, calculated: () => ready.auto("perf") });
+/** The current METAR, fetched now. Shares the result with the Weather app. */
+async function fetchMetar(icao) {
+  const result = await api("weather", { icao });
+  if (result.status !== 200 || !result.body.metar) throw new Error(result.body.error || "Weather unavailable.");
+  wx.set(icao, { data: result.body, at: Date.now() }); renderWeather();
+  return result.body.metar;
+}
+initPerformance({ importPlan: fetchOfp, fetchMetar, calculated: () => ready.auto("perf") });
 
 // ---------- ATC scratchpad and logbook ----------
 const SCRATCH_KEY = "flightdeck.atc.scratchpad.pages.v1";

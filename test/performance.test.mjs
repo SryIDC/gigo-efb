@@ -2,7 +2,7 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 import { parseOfp } from "../js/ofp.js";
-import { atmosphere, findRunway, planInputs, takeoffPerformance, landingPerformance } from "../js/performance.js";
+import { atmosphere, findRunway, planInputs, metarInputs, takeoffPerformance, landingPerformance } from "../js/performance.js";
 
 // Field names and values follow a real SimBrief json=v2 plan, including its {} and [] for "empty".
 const strip = (identifier, extra) => ({ identifier, length: "12188", length_tora: "12188", length_toda: "12385", length_asda: "12188", length_lda: "12188", elevation: "1202", headwind_component: "0", crosswind_component: "1", ...extra });
@@ -36,12 +36,32 @@ test("performance: planned takeoff gives speeds and margins", () => {
   assert.equal(r.figures.goMarginFt, 4867);
   assert.equal(r.maxMass, 63557); assert.equal(r.massMargin, 4378);
 });
-test("performance: figures are withheld when conditions are worse than planned", () => {
-  for (const change of [{ mass: 62000 }, { mass: 50000 }, { temperatureC: 20 }, { temperatureC: null }, { qnh: 1000 }, { headwindKt: -5 }, { surface: "wet" }, { lengthFt: 9000 }]) {
+test("performance: figures are withheld for another mass, surface or runway length", () => {
+  for (const change of [{ mass: 62000 }, { mass: 50000 }, { temperatureC: null }, { surface: "wet" }, { lengthFt: 9000 }]) {
     const r = takeoff(change);
     assert.equal(r.figures, null, JSON.stringify(change)); assert.equal(r.problems.length, 1, JSON.stringify(change));
   }
-  assert.ok(takeoff({ temperatureC: 8, headwindKt: 6, mass: 59000 }).figures);
+  const better = takeoff({ temperatureC: 8, headwindKt: 6, mass: 59000 });
+  assert.ok(better.figures); assert.deepEqual(better.cautions, []);
+});
+test("performance: worse weather keeps the figures with a caution", () => {
+  for (const change of [{ temperatureC: 66 }, { qnh: 1000 }, { headwindKt: -5 }]) {
+    const r = takeoff(change);
+    assert.ok(r.figures, JSON.stringify(change)); assert.equal(r.cautions.length, 1, JSON.stringify(change));
+  }
+  assert.deepEqual(takeoff({ temperatureC: 30 }).cautions, []); // below the 65 °C flex temperature
+  assert.equal(landing({ temperatureC: 30 }).cautions.length, 1);
+});
+test("performance: live METAR inputs", () => {
+  assert.deepEqual(metarInputs("LKPR 032100Z 06510G20KT 9999 -RA BKN020 12/08 Q1009", "06", 65), { temperatureC: 12, qnh: 1009, headwindKt: 10, crosswindKt: 0, surface: "wet" });
+  assert.equal(metarInputs("LKPR 032100Z 24510G20KT CAVOK 12/08 Q1009", "06", 65).headwindKt, -20);
+  assert.equal(metarInputs("LKPR 032100Z 15510G20KT CAVOK 12/08 Q1009", "06", 65).crosswindKt, 20);
+  assert.equal(metarInputs("KBOS 010000Z 36015KT 10SM CLR M02/M04 A2992", "36L").qnh, 1013);
+  assert.equal(metarInputs("KBOS 010000Z 36015KT 1SM SN OVC008 M02/M04 A2992", "36L").surface, "contaminated");
+  assert.equal(metarInputs("LKPR 032100Z VRB03KT 9999 VCSH 12/08 Q1009", "06").headwindKt, -3);
+  assert.equal(metarInputs("LKPR 032100Z VRB03KT 9999 VCSH 12/08 Q1009", "06").surface, null);
+  assert.deepEqual(metarInputs("LKPR 032100Z 00000KT CAVOK 12/08 Q1009", "06"), { temperatureC: 12, qnh: 1009, headwindKt: 0, crosswindKt: 0, surface: null });
+  assert.deepEqual(metarInputs("LKPR 032100Z AUTO /////KT", "06"), { temperatureC: null, qnh: null, headwindKt: null, crosswindKt: null, surface: null });
 });
 test("performance: a runway SimBrief cannot clear is outside limits", () => {
   const r = takeoffPerformance(ofp, planInputs(ofp, "takeoff", "13L"));

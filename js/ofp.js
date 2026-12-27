@@ -29,7 +29,7 @@ function runwayAnalysis(tlr, origin, destination) {
   const conditions = c => ({ runway: text(c.planned_runway), weight: number(c.planned_weight), windDirection: number(c.wind_direction), windSpeed: number(c.wind_speed), temperatureC: number(c.temperature), altimeter: number(c.altimeter), surface: text(c.surface_condition) });
   const runway = r => ({
     ident: text(r.identifier), lengthFt: number(r.length), toraFt: number(r.length_tora), todaFt: number(r.length_toda), asdaFt: number(r.length_asda), ldaFt: number(r.length_lda),
-    elevationFt: number(r.elevation), headwindKt: number(r.headwind_component), crosswindKt: number(r.crosswind_component)
+    elevationFt: number(r.elevation), courseTrue: number(r.true_course), headwindKt: number(r.headwind_component), crosswindKt: number(r.crosswind_component)
   });
   const landing = d => ({ weight: number(d.weight), flap: text(d.flap_setting), brakes: text(d.brake_setting), reversers: text(d.reverser_credit), vref: number(d.speeds_vref), actualFt: number(d.actual_distance), factoredFt: number(d.factored_distance) });
   const off = tlr.takeoff || {}, on = tlr.landing || {};
